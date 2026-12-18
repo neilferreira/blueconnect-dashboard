@@ -21,7 +21,7 @@ weather_location  = "Sydney"
 # Push notifications (optional). Make up a topic name nobody could guess, for example with
 #   echo "pool-$(openssl rand -hex 8)"
 # and subscribe to it in the ntfy app. Anyone who knows the name can read and post.
-# ntfy_url = "https://ntfy.sh/pool-3f9a1c0b7d2e4a61"
+# ntfy_url = "https://ntfy.sh/<your-topic>"
 
 # Healthy bands (these are the defaults).
 # pool_name = "Pool"

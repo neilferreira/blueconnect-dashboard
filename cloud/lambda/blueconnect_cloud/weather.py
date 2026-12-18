@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 URL = "https://api.open-meteo.com/v1/forecast"
 CACHE_SECONDS = 600
 MAX_PAST_DAYS = 92
+MAX_BYTES = 1_000_000  # three months of hourly values is about 60 kB
 
 _cache: dict = {}
 
@@ -21,7 +22,7 @@ _cache: dict = {}
 def _download(url: str) -> dict:
     request = urllib.request.Request(url, headers={"User-Agent": "blueconnect"})
     with urllib.request.urlopen(request, timeout=6) as response:
-        return json.loads(response.read())
+        return json.loads(response.read(MAX_BYTES))
 
 
 def hourly(latitude: float, longitude: float, hours: float, now: datetime, download=_download) -> list[dict]:
@@ -38,6 +39,8 @@ def hourly(latitude: float, longitude: float, hours: float, now: datetime, downl
             "past_days": past_days, "forecast_days": 1,
             "timeformat": "unixtime", "timezone": "GMT",
         }))
+        if not isinstance(data, dict) or not isinstance(data.get("hourly"), dict):
+            raise ValueError("unexpected answer from Open-Meteo")
         _cache[key] = (time.monotonic(), data)
 
     start = (now - timedelta(hours=hours)).timestamp()

@@ -7,7 +7,8 @@
     GET  /healthz
 
 Every request must come from an address in ALLOWED_CIDRS. A function URL is
-reached directly, so the address Lambda reports is the caller's own.
+reached directly, so the address Lambda reports is the caller's own. With no
+addresses listed, every request is refused unless ALLOW_ANY_ADDRESS is set.
 """
 
 import base64
@@ -27,6 +28,7 @@ logging.getLogger().setLevel(logging.INFO)
 TIME_FORMAT = alerts.TIME_FORMAT
 MAX_CLOCK_SKEW = timedelta(minutes=10)
 MAX_HOURS = 24 * 366
+EARLIEST_YEAR = 2020  # older than this means the poller's clock is wrong
 
 # field: (type, minimum, maximum, required)
 NUMBERS = {
@@ -48,6 +50,13 @@ class HttpError(Exception):
         self.detail = detail
 
 
+def _finite(value) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large to be a float
+        return False
+
+
 def parse_reading(payload, now: datetime) -> dict:
     """Check a submitted reading and return it in stored form. Raises HttpError(422)."""
     if not isinstance(payload, dict):
@@ -61,13 +70,15 @@ def parse_reading(payload, now: datetime) -> dict:
 
     try:
         measured = datetime.fromisoformat(str(payload.get("measured_at")).replace("Z", "+00:00"))
-    except ValueError:
+        if measured.tzinfo is None:
+            raise HttpError(422, "measured_at must include a time zone")
+        measured = measured.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         raise HttpError(422, "measured_at must be an ISO 8601 time") from None
-    if measured.tzinfo is None:
-        raise HttpError(422, "measured_at must include a time zone")
-    measured = measured.astimezone(timezone.utc)
     if measured - now > MAX_CLOCK_SKEW:
         raise HttpError(422, "measured_at is in the future; check the poller's clock")
+    if measured.year < EARLIEST_YEAR:
+        raise HttpError(422, "measured_at is before %d; check the poller's clock" % EARLIEST_YEAR)
     reading["measured_at"] = measured.strftime(TIME_FORMAT)
     reading["received_at"] = now.strftime(TIME_FORMAT)
 
@@ -78,7 +89,7 @@ def parse_reading(payload, now: datetime) -> dict:
                 raise HttpError(422, field + " is required")
             reading[field] = None
             continue
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not _finite(value):
             raise HttpError(422, field + " must be a number")
         if kind is int and value != int(value):
             raise HttpError(422, field + " must be a whole number")
@@ -117,7 +128,7 @@ def _default_device(store: Store) -> str | None:
 
 def _check_token(settings, headers: dict) -> None:
     if not settings.api_token:
-        return
+        raise HttpError(503, "the API has no token configured, so it accepts no readings")
     supplied = (headers.get("authorization") or "").removeprefix("Bearer ").strip()
     if not hmac.compare_digest(supplied.encode(), settings.api_token.encode()):
         raise HttpError(401, "missing or wrong API token")
@@ -129,12 +140,12 @@ def add_reading(event: dict, settings, store: Store, now: datetime) -> tuple[int
         body = base64.b64decode(body).decode("utf-8", "replace")
     try:
         payload = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise HttpError(422, "the body must be JSON") from None
     reading = parse_reading(payload, now)
     stored = store.add_reading(reading)
     if stored:
-        notify.send_all(settings, alerts.evaluate(store, settings, reading, now))
+        alerts.evaluate(store, settings, reading, now, lambda notification: notify.send(settings, notification))
     return (201 if stored else 200), {"stored": stored, "duplicate": not stored}
 
 
@@ -174,7 +185,7 @@ def route(event: dict, settings, store: Store, now: datetime) -> tuple[int, dict
     headers = {key.lower(): value for key, value in (event.get("headers") or {}).items()}
 
     if not settings.ip_allowed(http.get("sourceIp") or ""):
-        log.warning("refused %s %s from %s", method, path, http.get("sourceIp"))
+        log.warning("refused %s %s from %s", method[:8], path[:100], http.get("sourceIp"))
         raise HttpError(403, "this address is not allowed")
 
     if (method, path) == ("POST", "/api/readings"):

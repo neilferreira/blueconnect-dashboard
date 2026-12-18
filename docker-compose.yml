@@ -6,6 +6,11 @@
 #
 # Bluetooth belongs to the host, so the container shares the host's network
 # and needs two capabilities to open Bluetooth sockets.
+#
+# `scan` talks to the host's Bluetooth service, so give it that socket for the
+# one run instead of leaving it mounted:
+#
+#   docker compose run --rm -v /var/run/dbus:/var/run/dbus poller python -m blueconnect scan
 
 services:
   poller:
@@ -25,9 +30,7 @@ services:
       # Readings wait here until the API has accepted them.
       - poller-data:/data
       # Lets the poller raise the Bluetooth link supervision timeout (see the README).
-      - /sys/kernel/debug:/sys/kernel/debug
-      # Only `scan` needs this: it talks to the host's Bluetooth service.
-      - /var/run/dbus:/var/run/dbus
+      - /sys/kernel/debug/bluetooth:/sys/kernel/debug/bluetooth
 
 volumes:
   poller-data:

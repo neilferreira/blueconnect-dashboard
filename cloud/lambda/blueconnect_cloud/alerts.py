@@ -69,13 +69,18 @@ def _band_message(metric: str, state: str, reminder: bool, value: float, band: d
             "body": body, "priority": "high", "tags": "warning"}
 
 
-def evaluate(store, settings, reading: dict, now: datetime) -> list[dict]:
-    """Update the alert state for one newly stored reading; return the notifications it calls for."""
+def evaluate(store, settings, reading: dict, now: datetime, deliver) -> int:
+    """Update the alert state for one newly stored reading and send what it calls for.
+
+    `deliver(notification)` returns True once the notification is out. When it returns
+    False the stored state is left as it was, so the next reading calls for the same
+    notification and it is tried again. Returns how many were delivered.
+    """
     if reading.get("simulated"):
-        return []
+        return 0
     device = reading["device_id"]
     fresh = now - parse_time(reading["measured_at"]) <= FRESH_FOR
-    notifications = []
+    delivered = 0
 
     for metric in METRICS:
         band = settings.bands[metric]
@@ -107,18 +112,22 @@ def evaluate(store, settings, reading: dict, now: datetime) -> list[dict]:
         if should_notify:
             # "still" only when the problem has already been announced once.
             reminder = previous == state and last_notified is not None
-            notifications.append(_band_message(metric, state, reminder, reading[metric], band, settings.pool_name))
+            if not deliver(_band_message(metric, state, reminder, reading[metric], band, settings.pool_name)):
+                continue  # not delivered: keep the old state so the next reading tries again
+            delivered += 1
         store.set_state(device, metric, state, reading["measured_at"], next_notified)
 
     if fresh:
         heartbeat = store.get_state(device, HEARTBEAT)
         if heartbeat and heartbeat["state"] == "stale":
-            notifications.append({
+            back = {
                 "title": "%s: readings are back" % settings.pool_name,
                 "body": "The sensor is reporting again. pH %s, ORP %s." % (
                     format_value("ph", reading["ph"]), format_value("orp_mv", reading["orp_mv"])),
                 "priority": "default", "tags": "white_check_mark",
-            })
-            store.set_state(device, HEARTBEAT, "ok", reading["measured_at"], None)
+            }
+            if deliver(back):
+                delivered += 1
+                store.set_state(device, HEARTBEAT, "ok", reading["measured_at"], None)
 
-    return notifications
+    return delivered

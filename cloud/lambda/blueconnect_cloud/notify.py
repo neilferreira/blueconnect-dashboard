@@ -4,6 +4,7 @@ Set NTFY_URL to a topic URL and subscribe to that topic in the ntfy app.
 With NTFY_URL unset, notifications are only logged.
 """
 
+import http.client
 import logging
 import urllib.error
 import urllib.request
@@ -17,10 +18,15 @@ def _header(text: str) -> str:
 
 
 def send(settings, notification: dict) -> bool:
-    """Deliver one notification. Returns True when it was sent."""
+    """Deliver one notification.
+
+    Returns True when it went out, and also when notifications are switched off, because
+    then there is nothing to try again. Returns False when ntfy could not be reached or
+    refused it, so the caller can leave its records as they were and try again later.
+    """
     log.info("notification: %s - %s", notification["title"], notification["body"])
     if not settings.ntfy_url:
-        return False
+        return True
     try:
         request = urllib.request.Request(
             settings.ntfy_url,
@@ -38,10 +44,6 @@ def send(settings, notification: dict) -> bool:
         with urllib.request.urlopen(request, timeout=6) as response:
             response.read()
         return True
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         log.error("could not deliver the notification through ntfy: %s", error)
         return False
-
-
-def send_all(settings, notifications: list[dict]) -> int:
-    return sum(1 for notification in notifications if send(settings, notification))

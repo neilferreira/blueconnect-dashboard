@@ -62,7 +62,17 @@ def make_handler(api, settings, store):
                 status, body = error.status, {"detail": error.detail}
             self._send(status, "application/json", json.dumps(body).encode())
 
+        def _local(self):
+            """Refuse a request addressed to any other name, so no web page can reach this server."""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            if host in ("127.0.0.1", "localhost", "[::1]"):
+                return True
+            self._send(403, "text/plain", b"this server answers only to localhost\n")
+            return False
+
         def do_GET(self):
+            if not self._local():
+                return
             path = urlsplit(self.path).path
             if path in STATIC:
                 file = DASHBOARD / STATIC[path]
@@ -71,7 +81,8 @@ def make_handler(api, settings, store):
                 self._api("GET")
 
         def do_POST(self):
-            self._api("POST")
+            if self._local():
+                self._api("POST")
 
         def log_message(self, format, *args):
             sys.stderr.write("%s %s\n" % (self.address_string(), format % args))
@@ -142,6 +153,7 @@ def main():
     os.environ.pop("AWS_PROFILE", None)
     os.environ.setdefault("TABLE_NAME", "blueconnect-local")
     os.environ.setdefault("ALLOWED_CIDRS", "127.0.0.1/32")
+    os.environ.setdefault("API_TOKEN", "local")
 
     import boto3
     from moto import mock_aws
@@ -171,6 +183,7 @@ def main():
             seed(api, settings, store, args.seed_from)
         server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(api, settings, store))
         print("dashboard and API on http://127.0.0.1:%d (Ctrl-C to stop)" % args.port)
+        print("to upload readings to it, a poller needs API_TOKEN=%s" % os.environ["API_TOKEN"])
         try:
             server.serve_forever()
         except KeyboardInterrupt:

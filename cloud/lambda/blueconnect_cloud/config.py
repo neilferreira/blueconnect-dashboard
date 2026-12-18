@@ -19,7 +19,8 @@ def _networks(value: str) -> tuple:
 class Settings:
     table_name: str
     api_token: str | None
-    allowed_networks: tuple        # empty: any address may call the API
+    allowed_networks: tuple
+    allow_any_address: bool        # only consulted when allowed_networks is empty
     pool_name: str
     ph_min: float
     ph_max: float
@@ -49,7 +50,7 @@ class Settings:
 
     def ip_allowed(self, address: str) -> bool:
         if not self.allowed_networks:
-            return True
+            return self.allow_any_address  # no list means nobody, unless opened on purpose
         try:
             parsed = ipaddress.ip_address(address)
         except ValueError:
@@ -62,6 +63,7 @@ def load() -> Settings:
         table_name=os.environ.get("TABLE_NAME", "blueconnect"),
         api_token=os.environ.get("API_TOKEN") or None,
         allowed_networks=_networks(os.environ.get("ALLOWED_CIDRS", "")),
+        allow_any_address=os.environ.get("ALLOW_ANY_ADDRESS", "").strip().lower() in ("1", "true", "yes"),
         pool_name=os.environ.get("POOL_NAME") or "Pool",
         ph_min=_float("PH_MIN", 7.2),
         ph_max=_float("PH_MAX", 7.8),

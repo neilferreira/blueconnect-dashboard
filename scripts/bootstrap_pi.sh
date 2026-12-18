@@ -10,14 +10,18 @@
 #
 # Needs: key-based SSH to the Pi with passwordless sudo, BLUECONNECT_ADDRESS in
 # .env, and a finished `terraform apply` in cloud/terraform (for the API URL
-# and token).
+# and token). Log in to the Pi by hand once first, so that SSH already knows
+# its host key: this script sends it the API token and will not trust a
+# computer it has not seen before.
 
 set -euo pipefail
 
 HOST=${1:-pi@raspberrypi.local}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-REMOTE=/dev/shm/bc
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$HOST")
+# A RAM disk that only root can enter: nothing else on the Pi can read the token there,
+# or swap the code that the service runs as root.
+REMOTE=/run/blueconnect
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
 
 ADDRESS=$(grep -E '^BLUECONNECT_ADDRESS=' "$ROOT/.env" | head -1 | cut -d= -f2- | tr -d '[:space:]')
 [ -n "$ADDRESS" ] || { echo "Set BLUECONNECT_ADDRESS in $ROOT/.env first." >&2; exit 1; }
@@ -27,20 +31,22 @@ API_URL=$(terraform -chdir="$ROOT/cloud/terraform" output -raw api_url)
 [[ $API_URL =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "Unexpected api_url from Terraform: $API_URL" >&2; exit 1; }
 
 echo "Copying the poller to $HOST:$REMOTE"
-"${SSH[@]}" "mkdir -p $REMOTE/app $REMOTE/spool"
+"${SSH[@]}" "sudo install -d -m 700 -o root -g root $REMOTE $REMOTE/app $REMOTE/spool" || {
+  echo "Could not log in to $HOST and use sudo there. If you have never connected to it, run: ssh $HOST" >&2
+  exit 1
+}
 # -m: do not restore file times, which a Pi with a stale clock would call "in the future".
 COPYFILE_DISABLE=1 tar -C "$ROOT/poller" --exclude '__pycache__' --exclude '._*' -cf - blueconnect \
-  | "${SSH[@]}" "sudo rm -rf $REMOTE/app/blueconnect && tar -C $REMOTE/app --warning=no-unknown-keyword -xmf -"
+  | "${SSH[@]}" "sudo rm -rf $REMOTE/app/blueconnect && sudo tar -C $REMOTE/app --warning=no-unknown-keyword --no-same-owner -xmf -"
 MAC_NOW=$(date +%s)
 
-# The token goes over SSH's standard input and into a file only its owner can read, so it
+# The token goes over SSH's standard input and into a file only root can read, so it
 # never appears in a command line or in `systemctl show` on either computer.
 terraform -chdir="$ROOT/cloud/terraform" output -raw api_token | "${SSH[@]}" "
 set -e
 # terraform prints the token with no newline, so read reports end-of-input even though it got it.
 read -r TOKEN || [ -n \"\$TOKEN\" ]
-umask 077
-printf 'API_TOKEN=%s\n' \"\$TOKEN\" > $REMOTE/poller.env
+printf 'API_TOKEN=%s\n' \"\$TOKEN\" | sudo sh -c 'umask 077; cat > $REMOTE/poller.env'
 
 # A Pi without a clock battery boots with a stale time. Readings stamped with it would be wrong,
 # so wait until its clock agrees with this computer's to within two minutes.

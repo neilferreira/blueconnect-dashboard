@@ -1,6 +1,10 @@
 # Local settings and secrets
 .env
+.env.*
+!.env.example
 terraform.tfvars
+*.auto.tfvars
+*.tfvars.json
 *.tfstate
 *.tfstate.*
 .terraform/

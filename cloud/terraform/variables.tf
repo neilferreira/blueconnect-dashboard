@@ -17,13 +17,19 @@ variable "name" {
 }
 
 variable "allowed_cidrs" {
-  description = "Addresses allowed to call the API, for example [\"203.0.113.7/32\"] for one home IP. Both the dashboard's requests and the poller's uploads are checked. An empty list allows any address."
+  description = "Addresses allowed to call the API, for example [\"203.0.113.7/32\"] for one home IP. Both the dashboard's requests and the poller's uploads are checked. An empty list is refused unless allow_any_address is true."
   type        = list(string)
 
   validation {
     condition     = alltrue([for cidr in var.allowed_cidrs : can(cidrhost(cidr, 0))])
     error_message = "Each entry must be a CIDR block such as 203.0.113.7/32."
   }
+}
+
+variable "allow_any_address" {
+  description = "Set to true, with an empty allowed_cidrs, to let any address read the data. Storing readings still needs the token."
+  type        = bool
+  default     = false
 }
 
 variable "pool_name" {
@@ -54,13 +60,13 @@ variable "orp_max" {
 }
 
 variable "ntfy_url" {
-  description = "ntfy topic URL for push notifications, for example https://ntfy.sh/pool-4f9c2e7a1b. Use a long random topic name: anyone who knows it can read and post. Empty turns notifications off."
+  description = "ntfy topic URL for push notifications: https://ntfy.sh/ followed by a topic name you make up. Use a long random name, because anyone who knows it can read and post. Empty turns notifications off."
   type        = string
   default     = ""
 
   validation {
-    condition     = var.ntfy_url == "" || can(regex("^https://[^/ ]+/[^ ]+$", var.ntfy_url))
-    error_message = "Use an https:// topic URL such as https://ntfy.sh/pool-4f9c2e7a1b, or leave it empty."
+    condition     = var.ntfy_url == "" || can(regex("^https://[^/ ]+/[A-Za-z0-9_-]{1,64}$", var.ntfy_url))
+    error_message = "Use https://ntfy.sh/ followed by your own topic name (letters, digits, - and _), or leave it empty."
   }
 }
 
@@ -130,7 +136,7 @@ variable "extra_cors_origins" {
 }
 
 variable "api_reserved_concurrency" {
-  description = "Cap on how many copies of the API function may run at once, for example 5. The function URL is reachable by anyone, and each refused request is still a (very small) billed invocation, so a cap puts a ceiling on what a flood of requests can cost. Null leaves it uncapped. AWS only allows a cap when the account's concurrency limit leaves at least 100 unreserved, which a brand-new account may not have."
+  description = "Cap on how many copies of the API function may run at once, for example 5. The function URL is reachable by anyone, and each refused request is still a (very small) billed invocation, so a cap puts a ceiling on what a flood of requests can cost. The price is that a flood can then crowd out the poller's uploads until it stops. Null leaves it uncapped. AWS only allows a cap when the account's concurrency limit leaves at least 100 unreserved, which a brand-new account may not have."
   type        = number
   default     = null
 }

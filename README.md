@@ -23,7 +23,7 @@ community reverse engineering. Do not rely on it for water-safety decisions.
 **Poller** (runs near the pool)
 - Asks the sensor for a fresh reading every 30 minutes, on the hour and half hour.
 - Python standard library only, Python 3.7 or newer, so it runs on an old Raspberry Pi as it is.
-- Keeps each reading on disk until the API has accepted it. An internet outage or a refused upload delays readings; it does not lose them.
+- Keeps each reading on disk until the API has accepted it. An internet outage or a blocked address delays readings; it does not lose them. A reading the API rejects as invalid is set aside in `spool/rejected/` and not sent again.
 - Retries a failed reading every 5 minutes, because a floating sensor drifts in and out of range.
 - Raises Linux's Bluetooth link timeout to the 10 seconds the sensor asks for, which matters at the edge of range.
 - `scan` finds your sensor's address, `read` takes one reading, `run --simulate` invents readings.
@@ -191,10 +191,11 @@ On your own computer:
 
 ### 3. Start the poller
 
-On the Linux computer, in the repository root, create `.env`:
+On the Linux computer, in the repository root, create `.env`. It will hold
+the API token, so make it readable by you alone:
 
 ```
-cp .env.example .env
+install -m 600 .env.example .env
 ```
 
 Fill in `BLUECONNECT_ADDRESS` from step 1, and `API_URL` and `API_TOKEN` from
@@ -223,7 +224,8 @@ docker compose logs -f poller
 So far the poller has run under systemd on the Pi. The Docker image builds
 and contains the Bluetooth tools, but it has not yet been run against a real
 sensor. If Bluetooth does not work from the container, use the systemd
-service.
+service. The container runs as root with the host's network, so treat it as
+having the run of that computer.
 
 Either way the log should show a reading within a minute, and one on every
 hour and half hour after that:
@@ -258,10 +260,10 @@ account.
 4. Set it in `terraform.tfvars` and apply:
 
    ```
-   ntfy_url = "https://ntfy.sh/pool-3f9a1c0b7d2e4a61"
+   ntfy_url = "https://ntfy.sh/<your-topic>"
    ```
 
-5. Test it: `curl -d "Hello from the pool" https://ntfy.sh/pool-3f9a1c0b7d2e4a61`
+5. Test it: `curl -d "Hello from the pool" "https://ntfy.sh/<your-topic>"`
 
 | Notification | When | Setting |
 |---|---|---|
@@ -274,7 +276,9 @@ account.
 
 A reading is judged on the value the dashboard shows, so pH 7.84 displays as
 7.8 and counts as in range. Readings more than an hour old never notify, so a
-backlog delivered after an outage does not set your phone buzzing.
+backlog delivered after an outage does not set your phone buzzing. If ntfy
+cannot be reached, a notification is tried again with the next reading or the
+next half-hourly check; the daily summary is not.
 
 Leave `ntfy_url` empty for no notifications. For a protected topic or your own
 ntfy server, set `ntfy_token` as well.
@@ -301,10 +305,10 @@ The check uses the address AWS reports for the connection. Headers such as
 
 Things to know about an allow-list by address:
 
-- **Your address can change.** When your provider gives you a new one, the dashboard shows "not available from this network" and the poller queues its readings. Update `allowed_cidrs`, run `terraform apply`, and the queued readings are delivered.
+- **Your address can change.** When your provider gives you a new one, the dashboard shows "not available from this network" and the poller queues its readings. Update `allowed_cidrs`, run `terraform apply`, and the queued readings are delivered. Until you do, whoever was given your old address is still allowed to read.
 - **Everyone behind the address is allowed to read.** That includes guests on your wifi. If your provider uses carrier-grade NAT, it also includes other customers who share the address.
 - **IPv6.** If your connection reaches AWS over IPv6, add your IPv6 prefix, for example `"2001:db8:1234::/48"`.
-- **An empty list allows everyone.** Readings could then be read by anyone who finds the URL.
+- **An empty list is refused.** To let every address read the data on purpose, set `allow_any_address = true`; storing readings still needs the token.
 
 ### What is protected by what
 
@@ -321,8 +325,8 @@ Things to know about an allow-list by address:
 
 - **The token** lives in the Terraform state, in the Lambda functions' settings and in the poller's `.env`. Keep those private. To replace it, run `terraform apply -replace=random_password.api_token` and give the poller the new value.
 - **Terraform state** is a local file by default, and it holds the token. Do not commit it; `.gitignore` already excludes it.
-- **Cost of unwanted traffic.** The API's URL is reachable by anyone, and a refused request is still a billed Lambda invocation, though a very small one. To put a ceiling on it, set `api_reserved_concurrency = 5` and create an [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) alert.
-- <a id="the-deploy-key"></a>**The deploy key.** `deploy-policy.json` is limited to resources named `blueconnect*`, but it can create IAM roles and Lambda functions. Someone holding that key could use the two together to gain wider access to the account. Deactivate or delete the access key when you are not deploying.
+- **Cost of unwanted traffic.** The API's URL is reachable by anyone, and a refused request is still a billed Lambda invocation, though a very small one. To put a ceiling on it, set `api_reserved_concurrency = 5` and create an [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) alert. The price of the cap is that a flood of requests can crowd out the poller's uploads until it stops. The readings are queued and arrive later, but one that arrives more than an hour late raises no out-of-range alert.
+- <a id="the-deploy-key"></a>**The deploy key is as powerful as an administrator's.** `deploy-policy.json` limits most actions to resources named `blueconnect*`, but it allows every CloudFront action on every distribution in the account, and it can create IAM roles and Lambda functions, which together are enough to take over the account. A role changed that way would outlive the key. If you can, deploy with short-lived credentials you already use for administration, such as AWS IAM Identity Center. If you create the IAM user, delete its access key as soon as the deploy has finished.
 - **Third parties.** ntfy.sh carries your notifications, which contain readings. Open-Meteo receives the coordinates you configure, so round them to a suburb, not your house.
 - **Old TLS.** The dashboard's `cloudfront.net` address accepts TLS 1.0 and newer, which CloudFront does not let you raise without a custom domain. The API accepts TLS 1.2 and newer.
 - **The poller trusts the sensor's address.** A device in Bluetooth range that imitated it could feed in false readings.
@@ -338,6 +342,7 @@ on GitHub instead of a public issue.
 | Setting | Default | Meaning |
 |---|---|---|
 | `allowed_cidrs` | required | Addresses that may use the API. |
+| `allow_any_address` | `false` | With an empty `allowed_cidrs`, lets any address read the data. |
 | `aws_region` | `ap-southeast-2` | Where the table and functions live. |
 | `aws_profile` | none | AWS CLI profile to deploy with. |
 | `pool_name` | `Pool` | Dashboard title and the start of each notification. |

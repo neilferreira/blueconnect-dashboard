@@ -25,6 +25,7 @@ locals {
     TABLE_NAME         = aws_dynamodb_table.readings.name
     API_TOKEN          = random_password.api_token.result
     ALLOWED_CIDRS      = join(",", var.allowed_cidrs)
+    ALLOW_ANY_ADDRESS  = var.allow_any_address ? "true" : ""
     POOL_NAME          = var.pool_name
     PH_MIN             = tostring(var.ph_min)
     PH_MAX             = tostring(var.ph_max)
@@ -146,6 +147,13 @@ resource "aws_lambda_function" "api" {
   }
 
   depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+
+  lifecycle {
+    precondition {
+      condition     = length(var.allowed_cidrs) > 0 || var.allow_any_address
+      error_message = "allowed_cidrs is empty, which would refuse every request. List your addresses, or set allow_any_address = true to open the API to everyone on purpose."
+    }
+  }
 }
 
 resource "aws_lambda_function" "jobs" {
@@ -178,8 +186,7 @@ resource "aws_lambda_function_url" "api" {
 
   cors {
     allow_origins = concat(["https://${aws_cloudfront_distribution.dashboard.domain_name}"], var.extra_cors_origins)
-    allow_methods = ["GET", "POST"]
-    allow_headers = ["content-type", "authorization"]
+    allow_methods = ["GET"] # the dashboard only reads; the poller is not a browser
     max_age       = 3600
   }
 }

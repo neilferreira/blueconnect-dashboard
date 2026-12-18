@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from blueconnect_cloud import api, weather
+from blueconnect_cloud import api, config, weather
 
 NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc)
 HOME = "203.0.113.7"
@@ -69,6 +69,46 @@ def test_notification_headers_are_made_safe():
     assert notify._header("Piscine d\u2019\u00e9t\u00e9") == "Piscine d??t?"
 
 
+def test_an_empty_allow_list_refuses_everyone(settings, store, monkeypatch):
+    monkeypatch.setenv("ALLOWED_CIDRS", "")
+    assert call(config.load(), store, "GET", "/api/summary")[0] == 403
+    monkeypatch.setenv("ALLOW_ANY_ADDRESS", "true")   # opened on purpose
+    assert call(config.load(), store, "GET", "/api/summary", ip="198.51.100.20")[0] == 200
+    assert call(config.load(), store, "POST", "/api/readings", ip="198.51.100.20", token=None, body=reading())[0] == 401
+
+
+def test_without_a_token_configured_no_reading_is_accepted(settings, store, sent, monkeypatch):
+    monkeypatch.delenv("API_TOKEN")
+    assert call(config.load(), store, "POST", "/api/readings", token=None, body=reading())[0] == 503
+    assert call(config.load(), store, "POST", "/api/readings", token="", body=reading())[0] == 503
+    assert store.devices() == []
+
+
+def test_an_alert_that_was_not_delivered_is_sent_again(settings, store, monkeypatch):
+    from blueconnect_cloud import notify
+    outcomes = iter([False, True, False, True])
+    attempts = []
+
+    def flaky(settings, notification):
+        attempts.append(notification["title"])
+        return next(outcomes)
+    monkeypatch.setattr(notify, "send", flaky)
+
+    def post(minutes_ago, **values):
+        api.route(event("POST", "/api/readings", body=reading(minutes_ago, **values)), settings, store,
+                  NOW - timedelta(minutes=minutes_ago))
+
+    post(90, ph=8.2)                                       # ntfy is down
+    assert store.get_state(DEVICE, "ph") is None           # so it is not recorded as announced
+    post(60, ph=8.2)                                       # the next reading tries again and gets through
+    assert store.get_state(DEVICE, "ph")["last_notified"] == "2026-12-18T11:00:00Z"
+    post(30, ph=7.5)                                       # the recovery message fails...
+    assert store.get_state(DEVICE, "ph")["state"] == "high"
+    post(0, ph=7.5)                                        # ...and is sent with the next reading
+    assert store.get_state(DEVICE, "ph")["state"] == "ok"
+    assert attempts == ["Pool: pH too high", "Pool: pH too high", "Pool: pH back in range", "Pool: pH back in range"]
+
+
 def test_posting_needs_the_token(settings, store, sent):
     assert call(settings, store, "POST", "/api/readings", token=None, body=reading())[0] == 401
     assert call(settings, store, "POST", "/api/readings", token="wrong", body=reading())[0] == 401
@@ -113,6 +153,9 @@ def test_bad_readings_are_rejected(settings, store, sent):
         reading(conductivity_us_cm=float("inf")), reading(battery_percent=83.5), reading(device_id=""),
         reading(measured_at="yesterday"), reading(measured_at="2026-12-18T12:00:00"), reading(-30),
         reading(raw_frame="xyz"), ["not", "an", "object"],
+        reading(battery_mv=10 ** 400), reading(orp_mv=10 ** 400),          # too large for a float
+        reading(measured_at="0001-01-01T00:00:00+14:00"),                  # before year 1 once converted
+        reading(measured_at="1999-12-31T23:59:59Z"),                       # a poller with a dead clock
     ]
     for body in bad:
         assert call(settings, store, "POST", "/api/readings", body=body)[0] == 422, body
@@ -120,6 +163,15 @@ def test_bad_readings_are_rejected(settings, store, sent):
     assert call(settings, store, "GET", "/api/readings", query={"hours": "0"})[0] == 422
     assert call(settings, store, "GET", "/api/readings", query={"hours": "lots"})[0] == 422
     assert call(settings, store, "GET", "/nothing")[0] == 404
+    nested = event("POST", "/api/readings")
+    nested["body"] = "[" * 200000 + "]" * 200000
+    try:
+        api.route(nested, settings, store, NOW)
+    except api.HttpError as error:
+        assert error.status == 422
+    else:
+        raise AssertionError("deeply nested JSON must be refused")
+    assert store.devices() == []
 
 
 def test_real_sensor_is_preferred_over_simulated(settings, store, sent):
