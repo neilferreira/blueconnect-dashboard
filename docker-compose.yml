@@ -1,0 +1,33 @@
+# The poller in a container, on the Linux computer near the pool:
+#
+#   cp .env.example .env      (then fill it in)
+#   docker compose up -d
+#   docker compose logs -f poller
+#
+# Bluetooth belongs to the host, so the container shares the host's network
+# and needs two capabilities to open Bluetooth sockets.
+
+services:
+  poller:
+    build: ./poller
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      BLUECONNECT_ADDRESS: ${BLUECONNECT_ADDRESS:-}
+      BLUECONNECT_NAME: ${BLUECONNECT_NAME:-}
+      API_URL: ${API_URL:-}
+      API_TOKEN: ${API_TOKEN:-}
+      POLL_INTERVAL_MINUTES: ${POLL_INTERVAL_MINUTES:-30}
+    volumes:
+      # Readings wait here until the API has accepted them.
+      - poller-data:/data
+      # Lets the poller raise the Bluetooth link supervision timeout (see the README).
+      - /sys/kernel/debug:/sys/kernel/debug
+      # Only `scan` needs this: it talks to the host's Bluetooth service.
+      - /var/run/dbus:/var/run/dbus
+
+volumes:
+  poller-data:

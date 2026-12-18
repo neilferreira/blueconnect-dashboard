@@ -1,0 +1,34 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is not for version control.
+
+# AWS CLI profile to deploy with. Remove the line to use your default credentials.
+aws_profile = "blueconnect"
+aws_region  = "ap-southeast-2"
+
+# Addresses that may use the API: the dashboard's requests and the poller's uploads.
+# For a home connection, your public IP address: curl https://checkip.amazonaws.com
+allowed_cidrs = ["203.0.113.7/32"]
+
+# Local time, as a fixed offset from UTC. The daily summary is sent at daily_summary_time.
+utc_offset_hours   = 10
+daily_summary_time = "06:35"
+
+# Outside-air temperature on the water temperature chart. Remove these three for no overlay.
+# Round the coordinates to your suburb; they are sent to Open-Meteo.
+weather_latitude  = -33.87
+weather_longitude = 151.21
+weather_location  = "Sydney"
+
+# Push notifications (optional). Make up a topic name nobody could guess, for example with
+#   echo "pool-$(openssl rand -hex 8)"
+# and subscribe to it in the ntfy app. Anyone who knows the name can read and post.
+# ntfy_url = "https://ntfy.sh/pool-3f9a1c0b7d2e4a61"
+
+# Healthy bands (these are the defaults).
+# pool_name = "Pool"
+# ph_min    = 7.2
+# ph_max    = 7.8
+# orp_min   = 550
+# orp_max   = 800
+
+# A ceiling on what a flood of unwanted requests can cost. See the README.
+# api_reserved_concurrency = 5

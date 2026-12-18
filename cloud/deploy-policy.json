@@ -1,0 +1,29 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BlueConnectResources",
+      "Effect": "Allow",
+      "Action": ["dynamodb:*", "lambda:*", "logs:*", "events:*", "s3:*"],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/blueconnect*",
+        "arn:aws:lambda:*:*:function:blueconnect*",
+        "arn:aws:logs:*:*:log-group:/aws/lambda/blueconnect*",
+        "arn:aws:events:*:*:rule/blueconnect*",
+        "arn:aws:s3:::blueconnect*"
+      ]
+    },
+    {
+      "Sid": "BlueConnectRole",
+      "Effect": "Allow",
+      "Action": "iam:*Role*",
+      "Resource": "arn:aws:iam::*:role/blueconnect*"
+    },
+    {
+      "Sid": "NotNameScoped",
+      "Effect": "Allow",
+      "Action": ["cloudfront:*", "logs:DescribeLogGroups"],
+      "Resource": "*"
+    }
+  ]
+}

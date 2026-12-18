@@ -1,0 +1,28 @@
+# systemd unit for the poller, for running it without Docker.
+#
+#   sudo cp -r poller/blueconnect /opt/blueconnect/
+#   sudo install -m 600 .env /etc/blueconnect.env
+#   sudo cp poller/blueconnect-poller.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now blueconnect-poller
+#   journalctl -fu blueconnect-poller
+#
+# It runs as root so that it can raise the Bluetooth link supervision timeout,
+# which keeps a weak connection alive long enough for the reading to arrive.
+
+[Unit]
+Description=Blue Connect poller
+After=bluetooth.service network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+WorkingDirectory=/opt/blueconnect
+EnvironmentFile=/etc/blueconnect.env
+Environment=PYTHONUNBUFFERED=1 SPOOL_DIR=/var/lib/blueconnect/spool
+StateDirectory=blueconnect
+ExecStart=/usr/bin/python3 -m blueconnect run
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

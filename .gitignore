@@ -1,0 +1,22 @@
+# Local settings and secrets
+.env
+terraform.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+crash.log
+
+*.tfplan
+.claude/
+.DS_Store
+
+# Build output and caches
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Poller data
+spool/
+data/

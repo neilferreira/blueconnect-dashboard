@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Pool">
+  <title>Pool</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23257de0'/%3E%3Cpath d='M5 18c3-3 5-3 8 0s5 3 8 0 5-3 6-2M5 24c3-3 5-3 8 0s5 3 8 0 5-3 6-2' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body class="viz-root">
+  <main>
+    <header class="top">
+      <div>
+        <h1 id="pool-name">Pool</h1>
+        <p id="updated" class="sub">Loading</p>
+      </div>
+      <p id="overall" class="pill" role="status"></p>
+    </header>
+
+    <p id="notice" class="notice" hidden></p>
+
+    <section class="tiles" aria-label="Latest reading">
+      <article class="tile" id="tile-ph">
+        <h2 class="tile-label">pH</h2>
+        <p class="tile-value"><span class="num">--</span></p>
+        <p class="tile-status"></p>
+        <p class="tile-note"></p>
+      </article>
+      <article class="tile" id="tile-orp_mv">
+        <h2 class="tile-label">ORP</h2>
+        <p class="tile-value"><span class="num">--</span><span class="unit">mV</span></p>
+        <p class="tile-status"></p>
+        <p class="tile-note"></p>
+      </article>
+      <article class="tile" id="tile-temperature_c">
+        <h2 class="tile-label">Water temperature</h2>
+        <p class="tile-value"><span class="num">--</span><span class="unit">&deg;C</span></p>
+        <p class="tile-status"></p>
+        <p class="tile-note"></p>
+      </article>
+      <article class="tile" id="tile-battery">
+        <h2 class="tile-label">Sensor battery</h2>
+        <p class="tile-value"><span class="num">--</span><span class="unit">%</span></p>
+        <p class="tile-status"></p>
+        <p class="tile-note"></p>
+      </article>
+    </section>
+
+    <div class="filters">
+      <div class="segmented" role="group" aria-label="Time range">
+        <button type="button" data-hours="6">6 h</button>
+        <button type="button" data-hours="24">24 h</button>
+        <button type="button" data-hours="168">7 d</button>
+        <button type="button" data-hours="720">30 d</button>
+      </div>
+      <button type="button" id="table-toggle" class="ghost" aria-expanded="false" aria-controls="table-view">Show table</button>
+    </div>
+
+    <section id="charts" class="charts" aria-label="History">
+      <figure class="card" data-metric="ph">
+        <figcaption><h2>pH</h2><p class="sub" data-role="subtitle"></p></figcaption>
+        <div class="plot" tabindex="0"></div>
+      </figure>
+      <figure class="card" data-metric="orp_mv">
+        <figcaption><h2>ORP</h2><p class="sub" data-role="subtitle"></p></figcaption>
+        <div class="plot" tabindex="0"></div>
+      </figure>
+      <figure class="card" data-metric="temperature_c">
+        <figcaption><h2>Water temperature</h2><p class="sub" data-role="subtitle"></p></figcaption>
+        <p class="legend" data-role="legend" hidden></p>
+        <div class="plot" tabindex="0"></div>
+      </figure>
+      <figure class="card" data-metric="battery_percent">
+        <figcaption><h2>Sensor battery</h2><p class="sub" data-role="subtitle"></p></figcaption>
+        <div class="plot" tabindex="0"></div>
+      </figure>
+    </section>
+
+    <section id="table-view" class="card table-card" hidden aria-label="Readings table">
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th scope="col">Time</th><th scope="col">pH</th><th scope="col">ORP mV</th><th scope="col">Water &deg;C</th><th scope="col" class="air-col" hidden>Air &deg;C</th><th scope="col">Battery %</th></tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer id="footer" class="sub"></footer>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <p id="live" class="visually-hidden" aria-live="polite"></p>
+  <script src="/static/config.js" defer></script>
+  <script src="/static/dashboard.js" defer></script>
+</body>
+</html>
