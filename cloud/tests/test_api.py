@@ -4,19 +4,23 @@ from datetime import datetime, timedelta, timezone
 from blueconnect_cloud import api, config, weather
 
 NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc)
-HOME = "203.0.113.7"
 DEVICE = "AA:BB:CC:DD:EE:FF"
+SIGNED_IN = {"token_use": "access", "client_id": "dashboard-client", "sub": "6f1c0b8e-1111-4222-8333-444455556666"}
 
 
-def event(method, path, ip=HOME, token="secret-token", body=None, query=None):
+def event(method, path, token="secret-token", body=None, query=None, claims=SIGNED_IN):
+    """An event as API Gateway builds it. claims is what its check of a user's token passes on."""
     headers = {"content-type": "application/json"}
     if token:
         headers["authorization"] = "Bearer " + token
+    context = {"http": {"method": method, "path": path, "sourceIp": "203.0.113.7"}}
+    if claims is not None:
+        context["authorizer"] = {"jwt": {"claims": claims, "scopes": None}}
     return {
         "rawPath": path,
         "queryStringParameters": query,
         "headers": headers,
-        "requestContext": {"http": {"method": method, "path": path, "sourceIp": ip}},
+        "requestContext": context,
         "body": json.dumps(body) if body is not None else None,
         "isBase64Encoded": False,
     }
@@ -41,25 +45,51 @@ def call(settings, store, *args, **kwargs):
         return error.status, {"detail": error.detail}
 
 
-def test_other_addresses_are_refused(settings, store, sent):
-    for path in ("/api/summary", "/api/readings", "/api/weather", "/healthz"):
-        assert call(settings, store, "GET", path, ip="198.51.100.20")[0] == 403
-    assert call(settings, store, "POST", "/api/readings", ip="198.51.100.20", body=reading())[0] == 403
-    assert call(settings, store, "GET", "/api/summary", ip="2001:db8::1")[0] == 403
-    assert call(settings, store, "GET", "/api/summary", ip="")[0] == 403
+def test_reading_needs_a_signed_in_user(settings, store, sent, monkeypatch):
+    monkeypatch.setattr(weather, "hourly", lambda *args: [])   # no network in tests
+    call(settings, store, "POST", "/api/readings", body=reading())
+    for path in ("/api/summary", "/api/readings", "/api/weather"):
+        assert call(settings, store, "GET", path)[0] == 200
+        assert call(settings, store, "GET", path, claims=None)[0] == 401            # the gateway checked nothing
+        assert call(settings, store, "GET", path, claims={})[0] == 401
+    for claims in ({**SIGNED_IN, "token_use": "id"},                                 # the wrong kind of token
+                   {**SIGNED_IN, "client_id": "some-other-app"},                     # issued to another app
+                   {"token_use": "access"}):
+        assert call(settings, store, "GET", "/api/summary", claims=claims)[0] == 401
+
+
+def test_the_poller_token_cannot_read_and_a_user_cannot_write(settings, store, sent):
+    """Each kind of caller has exactly one job."""
+    assert call(settings, store, "GET", "/api/readings", token="secret-token", claims=None)[0] == 401
+    assert call(settings, store, "POST", "/api/readings", token=None, body=reading())[0] == 401
     assert store.devices() == []
 
 
-def test_forwarding_headers_cannot_fake_the_address(settings, store, sent):
-    """Only the address Lambda reports counts; anything the caller writes in a header is ignored."""
-    forged = event("GET", "/api/summary", ip="198.51.100.20")
-    forged["headers"].update({"x-forwarded-for": HOME, "forwarded": "for=" + HOME, "x-real-ip": HOME})
+def test_a_caller_cannot_write_its_own_claims(settings, store, sent):
+    """Only what API Gateway puts in the request context counts, never a header or the body."""
+    forged = event("GET", "/api/summary", claims=None, body={"requestContext": {"authorizer": {"jwt": {"claims": SIGNED_IN}}}})
+    forged["headers"].update({"x-amzn-oidc-data": json.dumps(SIGNED_IN), "x-token-use": "access",
+                              "x-client-id": "dashboard-client"})
     try:
         api.route(forged, settings, store, NOW)
     except api.HttpError as error:
-        assert error.status == 403
+        assert error.status == 401
     else:
-        raise AssertionError("a forged X-Forwarded-For must not open the API")
+        raise AssertionError("claims sent by the caller must not open the API")
+
+
+def test_without_sign_in_configured_nothing_can_be_read(settings, store, sent, monkeypatch):
+    monkeypatch.delenv("COGNITO_CLIENT_ID")
+    assert call(config.load(), store, "GET", "/api/summary")[0] == 503
+    unset = {**SIGNED_IN, "client_id": None}   # must not match an unset setting
+    assert call(config.load(), store, "GET", "/api/summary", claims=unset)[0] == 503
+    assert call(config.load(), store, "POST", "/api/readings", body=reading())[0] == 201   # the poller still can store
+
+
+def test_only_the_known_routes_exist(settings, store, sent):
+    for method, path in (("GET", "/healthz"), ("GET", "/"), ("GET", "/api"), ("DELETE", "/api/readings"),
+                         ("PUT", "/api/readings"), ("POST", "/api/summary"), ("GET", "/api/readings/1")):
+        assert call(settings, store, method, path)[0] == 404, (method, path)
 
 
 def test_notification_headers_are_made_safe():
@@ -67,14 +97,6 @@ def test_notification_headers_are_made_safe():
     assert notify._header("Pool: pH too high") == "Pool: pH too high"
     assert notify._header("Pool\r\nX-Injected: 1") == "Pool??X-Injected: 1"
     assert notify._header("Piscine d\u2019\u00e9t\u00e9") == "Piscine d??t?"
-
-
-def test_an_empty_allow_list_refuses_everyone(settings, store, monkeypatch):
-    monkeypatch.setenv("ALLOWED_CIDRS", "")
-    assert call(config.load(), store, "GET", "/api/summary")[0] == 403
-    monkeypatch.setenv("ALLOW_ANY_ADDRESS", "true")   # opened on purpose
-    assert call(config.load(), store, "GET", "/api/summary", ip="198.51.100.20")[0] == 200
-    assert call(config.load(), store, "POST", "/api/readings", ip="198.51.100.20", token=None, body=reading())[0] == 401
 
 
 def test_without_a_token_configured_no_reading_is_accepted(settings, store, sent, monkeypatch):
@@ -112,7 +134,7 @@ def test_an_alert_that_was_not_delivered_is_sent_again(settings, store, monkeypa
 def test_posting_needs_the_token(settings, store, sent):
     assert call(settings, store, "POST", "/api/readings", token=None, body=reading())[0] == 401
     assert call(settings, store, "POST", "/api/readings", token="wrong", body=reading())[0] == 401
-    assert call(settings, store, "GET", "/api/summary", token=None)[0] == 200  # reading needs only the address
+    assert call(settings, store, "POST", "/api/readings", claims=None, body=reading())[0] == 201  # no sign-in needed
 
 
 def test_store_then_read_back(settings, store, sent):
@@ -207,6 +229,54 @@ def test_rounding_matches_the_dashboard():
     assert alerts.band_state("orp_mv", 549.25, band) == "low"   # shown as 549
 
 
+def test_dosage_amounts():
+    from blueconnect_cloud import dosing
+    assert dosing.acid_ml(7.7, 7.2, 100) == 500
+    assert dosing.acid_ml(7.3, 7.2, 100) == 100
+    assert dosing.acid_ml(7.74, 7.2, 100) == 500   # judged as displayed: 7.74 shows as 7.7
+    assert dosing.acid_ml(7.75, 7.2, 100) == 600   # and 7.75 shows as 7.8
+    assert dosing.acid_ml(7.2, 7.2, 100) == 0
+    assert dosing.acid_ml(7.0, 7.2, 100) == 0      # acid cannot raise it
+    assert dosing.acid_ml(7.5, 7.4, 133.33) == 130  # to the nearest 10 ml
+    # 1 ppm is 1 g per 1,000 L, and 12% liquid chlorine holds 120 g a litre
+    assert dosing.chlorine_ml(1, 60000, 12) == 500
+    assert dosing.chlorine_ml(4, 60000, 12) == 2000
+    assert dosing.chlorine_ml(10, 60000, 12) == 5000
+    assert dosing.chlorine_ml(2.5, 50000, 12.5) == 1000
+
+
+def test_dosage_guide_in_the_summary(settings, store, sent, monkeypatch):
+    call(settings, store, "POST", "/api/readings", body=reading(0, ph=7.68))
+    assert call(settings, store, "GET", "/api/summary")[1]["dosing"] is None  # off until a volume is set
+
+    monkeypatch.setenv("POOL_VOLUME_LITRES", "60000")
+    monkeypatch.setenv("PH_TARGET", "7.2")
+    monkeypatch.setenv("ACID_ML_PER_TENTH_PH", "100")
+    monkeypatch.setenv("CHLORINE_PERCENT", "12")
+    guide = call(config.load(), store, "GET", "/api/summary")[1]["dosing"]
+    assert guide["pool_litres"] == 60000
+    assert guide["acid"] == {"target_ph": 7.2, "ml_per_tenth_ph": 100, "from_ph": 7.7, "ml": 500}
+    assert guide["chlorine"]["percent"] == 12
+    assert [step["ppm"] for step in guide["chlorine"]["steps"]] == list(range(1, 11))
+    assert [step["ml"] for step in guide["chlorine"]["steps"]] == [500 * ppm for ppm in range(1, 11)]
+    json.dumps(guide)
+
+    # with only a volume, the acid rule is scaled from it and the other settings take their defaults
+    for name in ("PH_TARGET", "ACID_ML_PER_TENTH_PH", "CHLORINE_PERCENT"):
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("POOL_VOLUME_LITRES", "45000")
+    guide = call(config.load(), store, "GET", "/api/summary")[1]["dosing"]
+    assert guide["acid"] == {"target_ph": 7.4, "ml_per_tenth_ph": 150, "from_ph": 7.7, "ml": 450}
+    assert guide["chlorine"]["steps"][0] == {"ppm": 1, "ml": 360}  # 45 g from a 125 g/L product
+
+
+def test_dosage_guide_before_any_reading(settings, store, sent, monkeypatch):
+    monkeypatch.setenv("POOL_VOLUME_LITRES", "60000")
+    guide = call(config.load(), store, "GET", "/api/summary")[1]["dosing"]
+    assert guide["acid"]["from_ph"] is None and guide["acid"]["ml"] is None
+    assert len(guide["chlorine"]["steps"]) == 10
+
+
 def test_band_alerts(settings, store, sent):
     def post(minutes_ago, now, **values):
         api.route(event("POST", "/api/readings", body=reading(minutes_ago, **values)), settings, store, now)
@@ -258,13 +328,13 @@ def test_weather(settings, store, monkeypatch):
     assert call(settings, store, "GET", "/api/weather", query={"hours": "6"})[0] == 502
 
 
-def test_handler_returns_a_function_url_response(settings, store, sent, monkeypatch):
+def test_handler_returns_an_api_gateway_response(settings, store, sent, monkeypatch):
     monkeypatch.setattr(api, "_ready", (settings, store))
-    response = api.handler(event("GET", "/healthz"), None)
-    assert response["statusCode"] == 200 and json.loads(response["body"]) == {"ok": True}
-    assert response["headers"]["content-type"] == "application/json"
-    refused = api.handler(event("GET", "/healthz", ip="198.51.100.20"), None)
-    assert refused["statusCode"] == 403
+    response = api.handler(event("GET", "/api/summary"), None)
+    assert response["statusCode"] == 200 and json.loads(response["body"])["latest"] is None
+    assert response["headers"] == {"content-type": "application/json", "cache-control": "no-store"}
+    refused = api.handler(event("GET", "/api/summary", claims=None), None)
+    assert refused["statusCode"] == 401 and "sign in" in json.loads(refused["body"])["detail"]
     encoded = event("POST", "/api/readings")
     import base64
     encoded["body"] = base64.b64encode(json.dumps(reading(-0.0)).encode()).decode()

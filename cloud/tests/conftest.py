@@ -44,11 +44,12 @@ def store(monkeypatch):
 @pytest.fixture
 def settings(monkeypatch):
     for name in list(os.environ):
-        if name in ("API_TOKEN", "ALLOWED_CIDRS", "NTFY_URL", "NTFY_TOKEN", "POOL_NAME"):
+        if name in ("API_TOKEN", "COGNITO_CLIENT_ID", "NTFY_URL", "NTFY_TOKEN", "POOL_NAME", "POOL_VOLUME_LITRES",
+                    "PH_TARGET", "ACID_ML_PER_TENTH_PH", "CHLORINE_PERCENT"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("TABLE_NAME", TABLE)
     monkeypatch.setenv("API_TOKEN", "secret-token")
-    monkeypatch.setenv("ALLOWED_CIDRS", "203.0.113.7/32")
+    monkeypatch.setenv("COGNITO_CLIENT_ID", "dashboard-client")
     monkeypatch.setenv("UTC_OFFSET_HOURS", "10")
     monkeypatch.setenv("WEATHER_LATITUDE", "-33.87")
     monkeypatch.setenv("WEATHER_LONGITUDE", "151.21")

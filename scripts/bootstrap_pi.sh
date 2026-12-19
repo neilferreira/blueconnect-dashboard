@@ -59,8 +59,14 @@ for i in \$(seq 1 60); do
 done
 echo \"Pi clock is right: \$(date '+%Y-%m-%d %H:%M:%S %Z')\"
 
-python3 -c \"import urllib.request; urllib.request.urlopen('$API_URL/healthz', timeout=15)\" \
-  || { echo 'The Pi cannot reach the API (network, or its address is not allowed).' >&2; exit 1; }
+# Any answer will do, even \"sign in first\": it shows the Pi can reach the API.
+python3 -c \"
+import urllib.request, urllib.error
+try:
+    urllib.request.urlopen('$API_URL/api/summary', timeout=15)
+except urllib.error.HTTPError:
+    pass
+\" || { echo 'The Pi cannot reach the API. Check its network connection.' >&2; exit 1; }
 echo 'Pi can reach the API'
 
 sudo systemctl stop blueconnect-poller 2>/dev/null || true

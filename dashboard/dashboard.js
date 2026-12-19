@@ -3,6 +3,7 @@
 const SVG = "http://www.w3.org/2000/svg";
 const REFRESH_MS = 60000;
 const API = String(window.BLUECONNECT_API_BASE || "").replace(/\/+$/, "");
+const auth = window.blueconnectAuth;
 
 // decimals: how a value is shown everywhere (tile, chart label, tooltip, table).
 const METRICS = {
@@ -112,6 +113,11 @@ function renderSummary() {
   $("#pool-name").textContent = s.pool_name;
   document.title = s.pool_name;
   showNotice(null);
+  document.querySelectorAll(".tile-action").forEach((button) => { button.hidden = !s.dosing; });
+  // The button stands out when its dose is what the water needs: acid for a high pH, chlorine for a low ORP.
+  $("#tile-ph .tile-action").classList.toggle("urgent", Boolean(latest) && s.status.ph === "high");
+  $("#tile-orp_mv .tile-action").classList.toggle("urgent", Boolean(latest) && s.status.orp_mv === "low");
+  renderDose();
 
   if (!latest) {
     $("#updated").textContent = "No readings yet";
@@ -162,6 +168,103 @@ function renderSummary() {
   const footer = ["Sensor " + s.device_id + (device ? ", " + device.readings + " readings stored" : "")];
   if (state.weather.length) footer.push("Outside air temperature from Open-Meteo.com");
   $("#footer").replaceChildren(...footer.map((line) => el("div", "", line)));
+}
+
+/* ---------- dosage guides ---------- */
+
+let doseShown = null;  // "acid" or "chlorine" while the sheet is open
+const wholeNumber = new Intl.NumberFormat([], { maximumFractionDigits: 0 });
+const amount = (ml) => (ml < 1000 ? ml + " ml" : trim((ml / 1000).toFixed(2)) + " L");
+
+function facts(rows) {
+  const list = el("dl", "facts");
+  for (const [name, value] of rows) {
+    const row = el("div");
+    row.append(el("dt", "", name), el("dd", "", value));
+    list.append(row);
+  }
+  return list;
+}
+
+function flag(text) {
+  const line = el("p", "dose-flag");
+  line.append(icon("warning", "warning"), document.createTextNode(text));
+  return line;
+}
+
+function acidGuide(s) {
+  const acid = s.dosing.acid;
+  const parts = [];
+  if (acid.ml == null) {
+    parts.push(el("p", "dose-amount", "No reading yet"));
+  } else if (acid.ml > 0) {
+    parts.push(
+      el("p", "dose-amount", "Add about " + amount(acid.ml)),
+      el("p", "dose-what", "of hydrochloric acid, to bring pH " + fmt(acid.from_ph, 1) + " down to " + fmt(acid.target_ph, 1) + "."));
+  } else {
+    parts.push(
+      el("p", "dose-amount", "No acid needed"),
+      el("p", "dose-what", "pH is " + fmt(acid.from_ph, 1) + ". The target is " + fmt(acid.target_ph, 1) + "."));
+  }
+  if (s.stale && acid.ml) parts.push(flag("This reading is " + ago(s.age_minutes).replace(" ago", "") + " old. The pH may have moved since."));
+  const rows = [
+    ["Pool", wholeNumber.format(s.dosing.pool_litres) + " L"],
+    ["Rule of thumb", acid.ml_per_tenth_ph + " ml lowers pH by about 0.1"],
+  ];
+  if (s.latest) rows.push(["Reading", fullTime.format(new Date(s.latest.measured_at))]);
+  parts.push(
+    facts(rows),
+    el("p", "dose-note", "This is a rule of thumb. How far acid moves the pH depends on the water's total alkalinity, " +
+      "which the sensor does not measure, and the estimate runs high when the pH is well above the target."),
+    el("p", "dose-note", "For a large dose, add half with the pump running and let the next readings show the effect " +
+      "before adding the rest. Follow the safety directions on the acid's label."));
+  return parts;
+}
+
+function chlorineGuide(s) {
+  const chlorine = s.dosing.chlorine;
+  const parts = [el("p", "dose-what", trim(chlorine.percent) + "% liquid chlorine to add to " +
+    wholeNumber.format(s.dosing.pool_litres) + " L of water.")];
+  const table = el("table", "dose-table");
+  const head = el("tr");
+  for (const title of ["To raise free chlorine by", "Add"]) {
+    const cell = el("th", "", title);
+    cell.scope = "col";
+    head.append(cell);
+  }
+  const body = el("tbody");
+  for (const step of chlorine.steps) {
+    const row = el("tr");
+    row.append(el("td", "", step.ppm + " ppm"), el("td", "", amount(step.ml)));
+    body.append(row);
+  }
+  const thead = el("thead");
+  thead.append(head);
+  table.append(thead, body);
+  parts.push(table);
+  if (s.latest) {
+    const st = s.status.orp_mv;
+    parts.push(el("p", "dose-note", "ORP is " + withUnit(s.latest.orp_mv, METRICS.orp_mv) +
+      (st === "ok" ? ", in range" : st === "low" ? ", too low" : ", too high") +
+      ". ORP is not a chlorine level: it also moves with pH, stabiliser and temperature. " +
+      "Measure free chlorine with a test kit to choose a row."));
+  }
+  parts.push(el("p", "dose-note", trim(chlorine.percent) + "% means " + trim((chlorine.percent * 10).toFixed(1)) +
+    " g of available chlorine per litre, as the label gives it. Liquid chlorine weakens with age, so an old drum needs more."));
+  return parts;
+}
+
+function renderDose() {
+  const s = state.summary;
+  if (!doseShown || !s || !s.dosing) return;
+  $("#dose-title").textContent = doseShown === "acid" ? "Acid dose" : "Chlorine guide";
+  $("#dose-body").replaceChildren(...(doseShown === "acid" ? acidGuide(s) : chlorineGuide(s)));
+}
+
+function openDose(kind) {
+  doseShown = kind;
+  renderDose();
+  $("#dose").showModal();
 }
 
 /* ---------- charts ---------- */
@@ -474,13 +577,24 @@ function renderTable() {
 
 /* ---------- loading ---------- */
 
-async function getJson(path) {
-  const response = await fetch(API + path, { cache: "no-store" });
-  if (!response.ok) {
-    const error = new Error("HTTP " + response.status);
-    error.status = response.status;
-    throw error;
+function httpError(status) {
+  const error = new Error("HTTP " + status);
+  error.status = status;
+  return error;
+}
+
+// With sign-in on, every request carries the access token. If the API refuses it, the token is
+// renewed once and the request repeated; a second refusal means the person must sign in again.
+async function getJson(path, renewed) {
+  const headers = {};
+  if (auth.enabled) {
+    const token = await auth.token(renewed);
+    if (!token) throw httpError(401);
+    headers.Authorization = "Bearer " + token;
   }
+  const response = await fetch(API + path, { cache: "no-store", headers });
+  if (response.status === 401 && auth.enabled && !renewed) return getJson(path, true);
+  if (!response.ok) throw httpError(response.status);
   return response.json();
 }
 
@@ -506,11 +620,8 @@ async function load(showLoading) {
     renderCharts();
     renderTable();
   } catch (error) {
-    if (error.status === 403) {
-      $("#updated").textContent = "Not available from this network";
-      setStatus($("#overall"));
-      showNotice("The pool data can only be read from an approved network address, such as the home wifi. " +
-        "This connection is coming from somewhere else.");
+    if (error.status === 401) {
+      showSignedOut();
     } else {
       $("#updated").textContent = "Could not reach the server. Retrying.";
     }
@@ -550,8 +661,58 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { if (state.summary) renderCharts(); }, 120);
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
+
+/* ---------- sign-in ---------- */
+
+let signedIn = false;
+
+function showSignedOut(problem) {
+  signedIn = false;
+  if ($("#dose").open) $("#dose").close();
+  document.body.classList.add("signed-out");
+  $("#signin").hidden = false;
+  $("#signout").hidden = true;
+  $("#updated").textContent = "Signed out";
+  setStatus($("#overall"));
+  showNotice(problem || null);
+}
+
+function showSignedIn() {
+  signedIn = true;
+  document.body.classList.remove("signed-out");
+  $("#signin").hidden = true;
+  $("#signout").hidden = !auth.enabled;
+}
+
+document.querySelectorAll(".tile-action").forEach((button) => {
+  button.addEventListener("click", () => openDose(button.dataset.dose));
+});
+$("#dose-close").addEventListener("click", () => $("#dose").close());
+$("#dose").addEventListener("close", () => { doseShown = null; });
+// A click on the dimmed page around the sheet lands on the dialog itself, not on anything in it.
+$("#dose").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); });
+
+$("#signin-button").addEventListener("click", (event) => {
+  event.currentTarget.disabled = true;
+  auth.signIn();
+});
+$("#signout").addEventListener("click", (event) => {
+  event.currentTarget.disabled = true;
+  auth.signOut();
+});
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden && signedIn) load(false); });
+// A page restored from the back/forward cache keeps its old state; bring the buttons back to life.
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  $("#signin-button").disabled = false;
+  $("#signout").disabled = false;
+});
 
 selectRange([6, 24, 168, 720].includes(state.hours) ? state.hours : 6);
-load(true);
-setInterval(() => load(false), REFRESH_MS);
+auth.start().then((result) => {
+  if (!result.signedIn) return showSignedOut(result.problem);
+  showSignedIn();
+  load(true);
+});
+setInterval(() => { if (signedIn) load(false); }, REFRESH_MS);

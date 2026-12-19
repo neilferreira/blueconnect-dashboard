@@ -24,18 +24,26 @@
 
     <p id="notice" class="notice" hidden></p>
 
+    <section id="signin" class="card signin" hidden aria-labelledby="signin-title">
+      <h2 id="signin-title">Sign in to see the pool</h2>
+      <p class="sub">You will be asked for your password and the 6-digit code from your authenticator app.</p>
+      <button type="button" id="signin-button" class="primary">Sign in</button>
+    </section>
+
     <section class="tiles" aria-label="Latest reading">
       <article class="tile" id="tile-ph">
         <h2 class="tile-label">pH</h2>
         <p class="tile-value"><span class="num">--</span></p>
         <p class="tile-status"></p>
         <p class="tile-note"></p>
+        <button type="button" class="tile-action" data-dose="acid" aria-label="Calculate dosage of acid for pH" hidden>Calculate dosage</button>
       </article>
       <article class="tile" id="tile-orp_mv">
         <h2 class="tile-label">ORP</h2>
         <p class="tile-value"><span class="num">--</span><span class="unit">mV</span></p>
         <p class="tile-status"></p>
         <p class="tile-note"></p>
+        <button type="button" class="tile-action" data-dose="chlorine" aria-label="Calculate dosage of chlorine for ORP" hidden>Calculate dosage</button>
       </article>
       <article class="tile" id="tile-temperature_c">
         <h2 class="tile-label">Water temperature</h2>
@@ -93,11 +101,23 @@
     </section>
 
     <footer id="footer" class="sub"></footer>
+    <p class="account"><button type="button" id="signout" class="link" hidden>Sign out</button></p>
   </main>
+
+  <dialog id="dose" class="sheet" aria-labelledby="dose-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="dose-title"></h2>
+        <button type="button" id="dose-close" class="ghost">Done</button>
+      </div>
+      <div id="dose-body"></div>
+    </div>
+  </dialog>
 
   <div id="tooltip" class="tooltip" hidden></div>
   <p id="live" class="visually-hidden" aria-live="polite"></p>
   <script src="/static/config.js" defer></script>
+  <script src="/static/auth.js" defer></script>
   <script src="/static/dashboard.js" defer></script>
 </body>
 </html>

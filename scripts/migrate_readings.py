@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Copy every reading from one Blue Connect API to another, oldest first.
 
-    TARGET_API_TOKEN=... python3 scripts/migrate_readings.py \\
-        --from http://localhost:8000 --to https://<id>.lambda-url.<region>.on.aws
+    SOURCE_ACCESS_TOKEN=... TARGET_API_TOKEN=... python3 scripts/migrate_readings.py \\
+        --from https://<old dashboard address> --to https://<new dashboard address>
+
+Reading from a deployment takes a signed-in user's access token, in
+SOURCE_ACCESS_TOKEN; the local dev server needs none. Storing takes the
+target's API token, in TARGET_API_TOKEN.
 
 Safe to run again: the target ignores readings it already holds. Old readings
 do not trigger notifications. Standard library only.
@@ -20,7 +24,10 @@ AGENT = {"User-Agent": "blueconnect-migrate"}
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=30) as response:
+    headers = dict(AGENT)
+    if os.environ.get("SOURCE_ACCESS_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["SOURCE_ACCESS_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
         return json.loads(response.read())
 
 

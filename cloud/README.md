@@ -5,9 +5,12 @@ notifications. Setup is in the [main README](../README.md); this page is for
 working on it.
 
 ```
-Poller --POST /api/readings--> Lambda function URL --> DynamoDB
-Browser --> CloudFront --> S3 (the dashboard's static files)
-        \-> Lambda function URL (the data)
+Poller --POST /api/readings, with the API token--.
+                                                 v
+Browser --> CloudFront --+-- /api/* --> API Gateway --> API Lambda --> DynamoDB
+                         |              (checks the sign-in on reads)
+                         '-- the rest --> S3 (the dashboard's static files)
+Browser <--> Cognito   (sign-in pages: password plus authenticator code)
 EventBridge --> jobs Lambda --> ntfy   (missing readings, daily summary)
 ```
 
@@ -24,15 +27,31 @@ EventBridge --> jobs Lambda --> ntfy   (missing readings, daily summary)
 
 | Request | Needs | Answer |
 |---|---|---|
-| `POST /api/readings` | An allowed address and the token | Stores one reading. 201 when stored, 200 when it was already there. |
-| `GET /api/readings?hours=24` | An allowed address | Readings for that period, oldest first. |
-| `GET /api/summary` | An allowed address | The latest reading, the healthy bands and whether each value is inside them. |
-| `GET /api/weather?hours=24` | An allowed address | Outside-air temperature from Open-Meteo. |
-| `GET /healthz` | An allowed address | `{"ok": true}` |
+| `POST /api/readings` | The API token | Stores one reading. 201 when stored, 200 when it was already there. |
+| `GET /api/readings?hours=24` | A signed-in user | Readings for that period, oldest first. |
+| `GET /api/summary` | A signed-in user | The latest reading, the healthy bands, whether each value is inside them, and the dosage guides if a pool volume is set. |
+| `GET /api/weather?hours=24` | A signed-in user | Outside-air temperature from Open-Meteo. |
 
-A function URL has no network-level address filter, so the function checks the
-caller's address itself, first thing, against `ALLOWED_CIDRS`. It uses the
-address Lambda reports for the connection and ignores forwarding headers.
+Both kinds of proof travel in the `Authorization: Bearer ...` header.
+
+- **Reads** carry a Cognito access token. API Gateway's JWT authorizer checks its signature, issuer, expiry and client before the function runs, and answers 401 itself when the check fails. The function then confirms the check happened (`_require_reader` in `api.py`), so a route added without the authorizer, or a call that reaches the function some other way, reads nothing.
+- **Uploads** carry the API token, which the function compares in constant time. That route has no authorizer.
+
+CloudFront passes `/api/*` to API Gateway uncached, so the dashboard and the
+API share one address and the browser needs no cross-site permissions (CORS).
+
+## Sign-in
+
+`dashboard/auth.js` runs the OAuth 2.0 authorization code flow with PKCE
+against Cognito's hosted sign-in pages. The app client has no secret, accepts
+only the code flow, and sends people back only to the dashboard's own
+addresses. Access tokens last an hour. Refresh tokens last
+`stay_signed_in_days`, are replaced each time they are used, and are revoked
+on sign-out.
+
+The user pool has self-service sign-up switched off, requires an
+authenticator-app code at every sign-in, and has no text-message
+configuration at all. Accounts come from `user_emails`.
 
 ## Storage
 
@@ -59,6 +78,9 @@ uv run --with boto3 --with "moto[dynamodb]" cloud/dev_server.py --demo     # htt
 The dev server takes its settings from the same environment variables as the
 Lambda functions (see `lambda/blueconnect_cloud/config.py`), for example
 `WEATHER_LATITUDE=-33.87 WEATHER_LONGITUDE=151.21 WEATHER_LOCATION=Sydney`.
+It has no sign-in: it stands in for API Gateway and marks every reader as
+signed in, and it answers only requests addressed to localhost. It serves the
+dashboard with the same content security policy as the deployment.
 
 ## Deploy a change
 
@@ -74,13 +96,18 @@ next page load.
 ## Copy readings from one deployment to another
 
 ```
-TARGET_API_TOKEN=... python3 scripts/migrate_readings.py \
-  --from https://<old API> --to https://<new API>
+SOURCE_ACCESS_TOKEN=... TARGET_API_TOKEN=... python3 scripts/migrate_readings.py \
+  --from https://<old dashboard address> --to https://<new dashboard address>
 ```
 
-It is safe to run twice: the target ignores readings it already holds. Old
-readings do not trigger notifications.
+Reading from a deployment takes a signed-in user's access token
+(`SOURCE_ACCESS_TOKEN`); the dev server needs none. It is safe to run twice:
+the target ignores readings it already holds. Old readings do not trigger
+notifications.
 
 ## Remove everything
 
-`terraform destroy` deletes all of it, including the stored readings.
+`terraform destroy` deletes all of it, including the stored readings and the
+accounts. The user pool is protected against deletion, so switch that off
+first: change `deletion_protection` to `"INACTIVE"` in `terraform/main.tf`,
+run `terraform apply`, then `terraform destroy`.

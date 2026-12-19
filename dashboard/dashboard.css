@@ -126,6 +126,61 @@ h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
 .tile-note { margin-top: 2px; font-size: 12px; color: var(--ink-2); }
 .tile-note:empty { display: none; }
 
+/* Dosage guides: a button on the pH and ORP tiles, and the sheet it opens. */
+.tile-action {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tile-action:hover { background: var(--wash); }
+.tile-action.urgent { border-color: transparent; background: var(--ink); color: var(--surface); }
+.tile-action[hidden] { display: none; }
+
+.sheet {
+  width: 100%;
+  max-width: 440px;
+  max-height: 88vh;
+  max-height: 88dvh;
+  margin: auto auto 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.sheet::backdrop { background: rgba(11, 11, 11, 0.5); }
+.sheet-inner { padding: 14px 16px max(18px, env(safe-area-inset-bottom)); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.sheet-head h2 { font-size: 17px; font-weight: 650; }
+
+.dose-amount { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; }
+.dose-what { margin-top: 4px; }
+.dose-flag { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; font-size: 14px; }
+.dose-flag .icon { margin-top: 2px; }
+.dose-note { margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+
+.facts { margin: 14px 0 2px; border-top: 1px solid var(--grid); }
+.facts div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--grid); font-size: 14px; }
+.facts dt { color: var(--ink-2); }
+.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+.dose-table { margin: 12px 0 2px; font-size: 14px; }
+.dose-table th, .dose-table td { padding: 7px 0; }
+.dose-table th:first-child, .dose-table td:first-child { padding-left: 0; }
+.dose-table th:last-child, .dose-table td:last-child { padding-right: 0; }
+.dose-table thead th { position: static; }
+.dose-table tbody tr:last-child td { border-bottom: 1px solid var(--grid); }
+
 .filters {
   display: flex;
   align-items: center;
@@ -251,6 +306,37 @@ td .flag { margin-left: 5px; font-size: 11px; font-weight: 600; color: var(--ink
 
 footer { margin-top: 16px; text-align: center; }
 
+/* Sign-in. Signed out, the page shows only its heading and the sign-in panel. */
+.signin { padding: 26px 18px; text-align: center; }
+.signin[hidden] { display: none; }
+.signin h2 { margin: 0 0 6px; font-size: 18px; }
+.signin .sub { margin: 0 auto 18px; max-width: 34ch; }
+.primary {
+  min-height: 46px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.primary:disabled, .link:disabled { opacity: 0.6; cursor: default; }
+.signed-out .tiles, .signed-out .filters, .signed-out .charts, .signed-out .table-card, .signed-out footer { display: none; }
+.account { margin: 10px 0 0; text-align: center; }
+.link {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  color: var(--ink-2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link[hidden] { display: none; }
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -261,6 +347,7 @@ footer { margin-top: 16px; text-align: center; }
 }
 
 @media (min-width: 760px) {
+  .sheet { margin: auto; border-bottom: 1px solid var(--border); border-radius: 16px; }
   main { padding-top: 28px; }
   h1 { font-size: 26px; }
   .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }

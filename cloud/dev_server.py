@@ -4,13 +4,16 @@ The Lambda code runs unchanged against an in-memory DynamoDB (moto), so
 everything is lost when the server stops. Useful for trying changes:
 
     uv run --with boto3 --with "moto[dynamodb]" cloud/dev_server.py --demo
-    uv run --with boto3 --with "moto[dynamodb]" cloud/dev_server.py --seed-from https://<your API>
 
 --demo fills it with two weeks of invented readings, which is the quickest way
 to see the dashboard without a sensor.
 
 then open http://127.0.0.1:8010. Settings come from the same environment
 variables the Lambda functions use (see lambda/blueconnect_cloud/config.py).
+
+There is no sign-in here. This server stands in for API Gateway, and tells the
+API code that every reader is signed in, which is safe only because it answers
+nobody but this computer.
 """
 
 import argparse
@@ -19,7 +22,6 @@ import math
 import os
 import random
 import sys
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,8 +32,12 @@ DASHBOARD = ROOT / "dashboard"
 sys.path.insert(0, str(ROOT / "cloud" / "lambda"))
 
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript"}
-STATIC = {"/": "index.html", "/static/dashboard.css": "dashboard.css",
-          "/static/dashboard.js": "dashboard.js", "/static/config.js": "config.js"}
+STATIC = {"/": "index.html", "/static/dashboard.css": "dashboard.css", "/static/dashboard.js": "dashboard.js",
+          "/static/auth.js": "auth.js", "/static/config.js": "config.js"}
+# The same policy the deployed dashboard is served with, so a change that breaks it shows up here.
+CONTENT_SECURITY_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                           "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+CLIENT_ID = "local"
 
 
 def make_handler(api, settings, store):
@@ -41,6 +47,8 @@ def make_handler(api, settings, store):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
 
@@ -51,8 +59,11 @@ def make_handler(api, settings, store):
                 "rawPath": parts.path,
                 "queryStringParameters": dict(parse_qsl(parts.query)) or None,
                 "headers": {key.lower(): value for key, value in self.headers.items()},
-                "requestContext": {"http": {"method": method, "path": parts.path,
-                                            "sourceIp": self.client_address[0]}},
+                "requestContext": {
+                    "http": {"method": method, "path": parts.path, "sourceIp": self.client_address[0]},
+                    # what API Gateway adds once it has checked a signed-in user's token
+                    "authorizer": {"jwt": {"claims": {"token_use": "access", "client_id": CLIENT_ID}}},
+                },
                 "body": self.rfile.read(length).decode() if length else None,
                 "isBase64Encoded": False,
             }
@@ -88,15 +99,6 @@ def make_handler(api, settings, store):
             sys.stderr.write("%s %s\n" % (self.address_string(), format % args))
 
     return Handler
-
-
-def seed(api, settings, store, source):
-    """Copy every reading from another Blue Connect API into the in-memory table."""
-    with urllib.request.urlopen(source.rstrip("/") + "/api/readings?hours=8784", timeout=15) as response:
-        readings = json.loads(response.read())["readings"]
-    for reading in readings:
-        store.add_reading(api.parse_reading(reading, datetime.now(timezone.utc)))
-    print("seeded %d readings from %s" % (len(readings), source))
 
 
 def demo(api, settings, store, days):
@@ -144,7 +146,6 @@ def main():
     parser.add_argument("--port", type=int, default=8010)
     parser.add_argument("--demo", nargs="?", type=float, const=14, metavar="DAYS",
                         help="fill the table with invented readings (default: the last 14 days)")
-    parser.add_argument("--seed-from", metavar="URL", help="copy the readings held by another Blue Connect API")
     args = parser.parse_args()
 
     os.environ.setdefault("AWS_ACCESS_KEY_ID", "local")
@@ -152,8 +153,10 @@ def main():
     os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
     os.environ.pop("AWS_PROFILE", None)
     os.environ.setdefault("TABLE_NAME", "blueconnect-local")
-    os.environ.setdefault("ALLOWED_CIDRS", "127.0.0.1/32")
     os.environ.setdefault("API_TOKEN", "local")
+    os.environ["COGNITO_CLIENT_ID"] = CLIENT_ID
+    if args.demo:
+        os.environ.setdefault("POOL_VOLUME_LITRES", "45000")  # so the demo shows the dosage guides
 
     import boto3
     from moto import mock_aws
@@ -179,8 +182,6 @@ def main():
         store = Store(settings.table_name, resource)
         if args.demo:
             demo(api, settings, store, args.demo)
-        if args.seed_from:
-            seed(api, settings, store, args.seed_from)
         server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(api, settings, store))
         print("dashboard and API on http://127.0.0.1:%d (Ctrl-C to stop)" % args.port)
         print("to upload readings to it, a poller needs API_TOKEN=%s" % os.environ["API_TOKEN"])
