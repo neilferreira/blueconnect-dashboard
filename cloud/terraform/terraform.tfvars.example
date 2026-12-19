@@ -4,9 +4,12 @@
 aws_profile = "blueconnect"
 aws_region  = "ap-southeast-2"
 
-# Addresses that may use the API: the dashboard's requests and the poller's uploads.
-# For a home connection, your public IP address: curl https://checkip.amazonaws.com
-allowed_cidrs = ["203.0.113.7/32"]
+# People who may sign in and see the data. Each is e-mailed an invitation with a temporary
+# password, and sets up an authenticator app at the first sign-in.
+user_emails = ["you@example.com"]
+
+# A name of your own for the dashboard (optional). See "Your own domain name" in the README.
+# dashboard_domain = "pool.example.com"
 
 # Local time, as a fixed offset from UTC. The daily summary is sent at daily_summary_time.
 utc_offset_hours   = 10
@@ -29,6 +32,3 @@ weather_location  = "Sydney"
 # ph_max    = 7.8
 # orp_min   = 550
 # orp_max   = 800
-
-# A ceiling on what a flood of unwanted requests can cost. See the README.
-# api_reserved_concurrency = 5

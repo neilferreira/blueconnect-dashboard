@@ -22,7 +22,7 @@
     {
       "Sid": "NotNameScoped",
       "Effect": "Allow",
-      "Action": ["cloudfront:*", "logs:DescribeLogGroups"],
+      "Action": ["cloudfront:*", "cognito-idp:*", "apigateway:*", "acm:*", "logs:DescribeLogGroups"],
       "Resource": "*"
     }
   ]

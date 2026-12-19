@@ -1,14 +1,14 @@
-"""The HTTP API, behind a Lambda function URL.
+"""The HTTP API, behind an API Gateway HTTP API.
 
     POST /api/readings   store one reading (needs the API token)
-    GET  /api/readings   readings for the last ?hours=
-    GET  /api/summary    the latest reading against the healthy bands
-    GET  /api/weather    outside air temperature for the last ?hours=
-    GET  /healthz
+    GET  /api/readings   readings for the last ?hours=   (needs a signed-in user)
+    GET  /api/summary    the latest reading against the healthy bands   (signed-in user)
+    GET  /api/weather    outside air temperature for the last ?hours=   (signed-in user)
 
-Every request must come from an address in ALLOWED_CIDRS. A function URL is
-reached directly, so the address Lambda reports is the caller's own. With no
-addresses listed, every request is refused unless ALLOW_ANY_ADDRESS is set.
+Two kinds of caller, two kinds of proof. The poller stores readings with the
+API token. People read them after signing in with Amazon Cognito: API Gateway
+checks their access token before this function runs, and the function refuses
+any read that does not carry the result of that check.
 """
 
 import base64
@@ -134,6 +134,21 @@ def _check_token(settings, headers: dict) -> None:
         raise HttpError(401, "missing or wrong API token")
 
 
+def _require_reader(event: dict, settings) -> None:
+    """Refuse a read unless API Gateway has verified a signed-in user's access token.
+
+    The gateway checks the token's signature, issuer, expiry and client, then passes on what
+    the token says. Nothing a caller sends can fill that part of the event in, so a request
+    that reaches the function some other way, or a route set up without the check, gets nothing.
+    """
+    if not settings.cognito_client_id:
+        raise HttpError(503, "sign-in is not configured, so nothing can be read")
+    context = event.get("requestContext") or {}
+    claims = ((context.get("authorizer") or {}).get("jwt") or {}).get("claims") or {}
+    if claims.get("token_use") != "access" or claims.get("client_id") != settings.cognito_client_id:
+        raise HttpError(401, "sign in to see the pool data")
+
+
 def add_reading(event: dict, settings, store: Store, now: datetime) -> tuple[int, dict]:
     body = event.get("body") or ""
     if event.get("isBase64Encoded"):
@@ -184,15 +199,15 @@ def route(event: dict, settings, store: Store, now: datetime) -> tuple[int, dict
     query = event.get("queryStringParameters") or {}
     headers = {key.lower(): value for key, value in (event.get("headers") or {}).items()}
 
-    if not settings.ip_allowed(http.get("sourceIp") or ""):
-        log.warning("refused %s %s from %s", method[:8], path[:100], http.get("sourceIp"))
-        raise HttpError(403, "this address is not allowed")
-
     if (method, path) == ("POST", "/api/readings"):
         _check_token(settings, headers)
         return add_reading(event, settings, store, now)
 
-    if (method, path) == ("GET", "/api/readings"):
+    if method != "GET" or path not in ("/api/readings", "/api/summary", "/api/weather"):
+        raise HttpError(404, "not found")
+    _require_reader(event, settings)
+
+    if path == "/api/readings":
         hours = _hours(query)
         device = query.get("device") or _default_device(store)
         if not device:
@@ -200,24 +215,18 @@ def route(event: dict, settings, store: Store, now: datetime) -> tuple[int, dict
         since = (now - timedelta(hours=hours)).strftime(TIME_FORMAT)
         return 200, {"device_id": device, "hours": hours, "readings": store.readings_since(device, since)}
 
-    if (method, path) == ("GET", "/api/summary"):
+    if path == "/api/summary":
         return 200, summary(settings, store, now, query.get("device"))
 
-    if (method, path) == ("GET", "/api/weather"):
-        hours = _hours(query)
-        if settings.latitude is None or settings.longitude is None:
-            return 200, {"location": None, "source": None, "points": []}
-        try:
-            points = weather.hourly(settings.latitude, settings.longitude, hours, now)
-        except Exception as error:  # the dashboard works without it
-            log.error("weather lookup failed: %s", error)
-            raise HttpError(502, "the weather service did not answer") from None
-        return 200, {"location": settings.location_name, "source": "Open-Meteo", "points": points}
-
-    if (method, path) == ("GET", "/healthz"):
-        return 200, {"ok": True}
-
-    raise HttpError(404, "not found")
+    hours = _hours(query)
+    if settings.latitude is None or settings.longitude is None:
+        return 200, {"location": None, "source": None, "points": []}
+    try:
+        points = weather.hourly(settings.latitude, settings.longitude, hours, now)
+    except Exception as error:  # the dashboard works without it
+        log.error("weather lookup failed: %s", error)
+        raise HttpError(502, "the weather service did not answer") from None
+    return 200, {"location": settings.location_name, "source": "Open-Meteo", "points": points}
 
 
 _ready = None

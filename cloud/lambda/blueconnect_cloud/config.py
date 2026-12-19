@@ -1,6 +1,5 @@
 """Settings, all from environment variables. Terraform sets them on the functions."""
 
-import ipaddress
 import os
 from dataclasses import dataclass
 from datetime import timedelta, timezone
@@ -11,16 +10,11 @@ def _float(name: str, default: float | None) -> float | None:
     return float(value) if value else default
 
 
-def _networks(value: str) -> tuple:
-    return tuple(ipaddress.ip_network(part.strip(), strict=False) for part in value.split(",") if part.strip())
-
-
 @dataclass(frozen=True)
 class Settings:
     table_name: str
-    api_token: str | None
-    allowed_networks: tuple
-    allow_any_address: bool        # only consulted when allowed_networks is empty
+    api_token: str | None          # the poller sends it to store a reading
+    cognito_client_id: str | None  # the dashboard's sign-in; reading is refused without it
     pool_name: str
     ph_min: float
     ph_max: float
@@ -48,22 +42,12 @@ class Settings:
     def local_zone(self) -> timezone:
         return timezone(timedelta(hours=self.utc_offset_hours))
 
-    def ip_allowed(self, address: str) -> bool:
-        if not self.allowed_networks:
-            return self.allow_any_address  # no list means nobody, unless opened on purpose
-        try:
-            parsed = ipaddress.ip_address(address)
-        except ValueError:
-            return False
-        return any(parsed in network for network in self.allowed_networks)
-
 
 def load() -> Settings:
     return Settings(
         table_name=os.environ.get("TABLE_NAME", "blueconnect"),
         api_token=os.environ.get("API_TOKEN") or None,
-        allowed_networks=_networks(os.environ.get("ALLOWED_CIDRS", "")),
-        allow_any_address=os.environ.get("ALLOW_ANY_ADDRESS", "").strip().lower() in ("1", "true", "yes"),
+        cognito_client_id=os.environ.get("COGNITO_CLIENT_ID") or None,
         pool_name=os.environ.get("POOL_NAME") or "Pool",
         ph_min=_float("PH_MIN", 7.2),
         ph_max=_float("PH_MAX", 7.8),

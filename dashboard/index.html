@@ -24,6 +24,12 @@
 
     <p id="notice" class="notice" hidden></p>
 
+    <section id="signin" class="card signin" hidden aria-labelledby="signin-title">
+      <h2 id="signin-title">Sign in to see the pool</h2>
+      <p class="sub">You will be asked for your password and the 6-digit code from your authenticator app.</p>
+      <button type="button" id="signin-button" class="primary">Sign in</button>
+    </section>
+
     <section class="tiles" aria-label="Latest reading">
       <article class="tile" id="tile-ph">
         <h2 class="tile-label">pH</h2>
@@ -93,11 +99,13 @@
     </section>
 
     <footer id="footer" class="sub"></footer>
+    <p class="account"><button type="button" id="signout" class="link" hidden>Sign out</button></p>
   </main>
 
   <div id="tooltip" class="tooltip" hidden></div>
   <p id="live" class="visually-hidden" aria-live="polite"></p>
   <script src="/static/config.js" defer></script>
+  <script src="/static/auth.js" defer></script>
   <script src="/static/dashboard.js" defer></script>
 </body>
 </html>

@@ -2,8 +2,8 @@
 
 Read a Blue Connect pool sensor over Bluetooth, keep the history in your own
 AWS account, and watch pH, ORP, water temperature and battery on a dashboard
-made for a phone. Optional push notifications tell you when the water leaves
-its healthy range or the sensor goes quiet.
+made for a phone, from anywhere, behind a sign-in. Optional push notifications
+tell you when the water leaves its healthy range or the sensor goes quiet.
 
 It talks to the sensor directly: no vendor app, bridge or subscription.
 
@@ -23,15 +23,18 @@ community reverse engineering. Do not rely on it for water-safety decisions.
 **Poller** (runs near the pool)
 - Asks the sensor for a fresh reading every 30 minutes, on the hour and half hour.
 - Python standard library only, Python 3.7 or newer, so it runs on an old Raspberry Pi as it is.
-- Keeps each reading on disk until the API has accepted it. An internet outage or a blocked address delays readings; it does not lose them. A reading the API rejects as invalid is set aside in `spool/rejected/` and not sent again.
+- Keeps each reading on disk until the API has accepted it. An internet outage delays readings; it does not lose them. A reading the API rejects as invalid is set aside in `spool/rejected/` and not sent again.
 - Retries a failed reading every 5 minutes, because a floating sensor drifts in and out of range.
 - Raises Linux's Bluetooth link timeout to the 10 seconds the sensor asks for, which matters at the edge of range.
 - `scan` finds your sensor's address, `read` takes one reading, `run --simulate` invents readings.
 - Runs under systemd or Docker.
 
 **Cloud** (your own AWS account, deployed by Terraform)
-- Serverless: DynamoDB, two Lambda functions, S3 and CloudFront. Nothing has a fixed monthly charge.
-- The API answers only your own IP addresses, and storing a reading also needs a token.
+- Serverless: DynamoDB, two Lambda functions, API Gateway, Cognito, S3 and CloudFront. Nothing has a fixed monthly charge.
+- Works from any network, behind a sign-in: a password plus a code from an authenticator app, every time.
+- Nobody can sign themselves up. You list the e-mail addresses that get an invitation.
+- Storing a reading takes a separate token that only the poller holds.
+- Optional: the dashboard on a domain name of your own.
 - No build step: the functions use the Python standard library and the boto3 that Lambda provides.
 
 **Dashboard**
@@ -56,21 +59,27 @@ flowchart LR
     meteo["Open-Meteo<br/>(optional)"]
 
     subgraph aws["Your AWS account"]
-        api["API<br/>Lambda function URL"]
+        edge["CloudFront<br/>one address for everything"]
+        site["Dashboard files<br/>S3"]
+        gateway["API Gateway<br/>checks the sign-in"]
+        api["API<br/>Lambda"]
+        login["Sign-in<br/>Cognito: password +<br/>authenticator code"]
         db[("DynamoDB")]
         jobs["Scheduled jobs<br/>EventBridge + Lambda"]
-        site["Dashboard files<br/>CloudFront + S3"]
     end
 
     sensor -- "Bluetooth LE<br/>start a measurement,<br/>reading arrives about 10 s later" --> poller
-    poller -- "HTTPS + token<br/>every 30 min" --> api
+    poller -- "HTTPS + token<br/>every 30 min" --> edge
+    phone -- "loads the page,<br/>fetches the data" --> edge
+    phone -- "signs in" --> login
+    edge --> site
+    edge -- "/api/" --> gateway
+    gateway --> api
     api --> db
     jobs --> db
     api -- "out-of-range alerts" --> ntfy
     jobs -- "missing readings,<br/>daily summary" --> ntfy
     ntfy -- "push" --> phone
-    phone -- "loads the page" --> site
-    phone -- "fetches the data<br/>(allowed addresses only)" --> api
     api -- "air temperature" --> meteo
 ```
 
@@ -80,7 +89,7 @@ flowchart LR
 | `cloud/lambda/` | The API and the scheduled jobs. |
 | `cloud/terraform/` | Everything in AWS. |
 | `cloud/tests/` | Tests, against an in-memory DynamoDB. |
-| `dashboard/` | The dashboard: one HTML file, one stylesheet, one script, no framework. |
+| `dashboard/` | The dashboard: one HTML file, one stylesheet, two scripts, no framework. |
 | `scripts/` | Helpers: copy readings between two APIs, run the poller from RAM on a Pi. |
 | `docs/` | [The Bluetooth protocol](docs/protocol.md) and the screenshots. |
 
@@ -168,12 +177,12 @@ On your own computer:
    cp terraform.tfvars.example terraform.tfvars
    ```
 
-   The one setting you must change is `allowed_cidrs`, the list of addresses
-   that may use the API. For a home connection that is your public IP address
-   followed by `/32`:
+   The one setting you must change is `user_emails`, the people who may sign
+   in and see the data. Each of them is e-mailed an invitation when you
+   deploy:
 
-   ```
-   curl https://checkip.amazonaws.com
+   ```hcl
+   user_emails = ["you@example.com"]
    ```
 
    The rest of the file sets the healthy bands, your time zone, the
@@ -235,13 +244,33 @@ reading: 26.40 C, pH 7.48, ORP 712.5 mV, battery 3610 mV (answered in 11.2 s)
 delivered 1 reading(s); 0 still waiting
 ```
 
-### 4. Open the dashboard
+### 4. Sign in
 
-Open `dashboard_url` on a phone or computer that is on an allowed network. On
-an iPhone, Share → Add to Home Screen gives it an app icon.
+Each address in `user_emails` gets an e-mail from
+`no-reply@verificationemail.com` with a temporary password. Look in the spam
+folder if it does not turn up.
 
-From any other network the page loads but says the data is not available
-there. That is the address check working.
+1. Open `dashboard_url` and choose **Sign in**.
+2. Enter your e-mail address and the temporary password, then choose a
+   password of your own (12 characters or more).
+3. Set up an authenticator app, such as Google Authenticator, Microsoft
+   Authenticator or 1Password. On a computer, scan the QR code with it. On the
+   phone that has the app you cannot scan your own screen: choose **Show
+   secret key** and paste the key into the app.
+4. Enter the 6-digit code the app shows.
+
+That browser then stays signed in for 30 days (`stay_signed_in_days`), counted
+from the sign-in: using the dashboard does not extend it. Each browser signs
+in separately, and so does each address the dashboard answers on. Every new
+sign-in asks for the password and a fresh code.
+
+On an iPhone, Share → Add to Home Screen gives the dashboard an app icon. The
+icon keeps its own sign-in, apart from Safari's, and it is the better choice
+on a phone: Safari can clear a site's stored sign-in after seven days without
+a visit, and the icon is not affected.
+
+The temporary password works for 7 days. [Managing who can sign
+in](#managing-who-can-sign-in) covers sending a new one.
 
 ### 5. Push notifications (optional)
 
@@ -283,40 +312,71 @@ next half-hourly check; the daily summary is not.
 Leave `ntfy_url` empty for no notifications. For a protected topic or your own
 ntfy server, set `ntfy_token` as well.
 
+### 6. Your own domain name (optional)
+
+The dashboard can answer on a name you own, such as `pool.example.com`, in
+place of its `cloudfront.net` address. It takes two runs of Terraform, with a
+visit to your DNS provider in between.
+
+1. Set the name in `terraform.tfvars` and apply:
+
+   ```hcl
+   dashboard_domain = "pool.example.com"
+   ```
+
+2. Create the two DNS records it asks for. Both are CNAME records:
+
+   ```
+   terraform output dns_records
+   ```
+
+   One proves the name is yours, so that AWS will issue a certificate for it.
+   The other points the name at the dashboard. If your DNS provider offers to
+   proxy the records, turn that off.
+3. Wait for the certificate, usually a few minutes after the record exists,
+   then apply again. `terraform output dashboard_domain_status` says `live`
+   when the name has been switched on.
+
+`dashboard_url` and `api_url` now give the new name. The `cloudfront.net`
+address keeps working, so a poller already using it needs no change. Sign-ins
+are kept per address, so you sign in once more on the new one.
+
 ## Who can see your data
 
-### The address allow-list
+### Signing in
 
-Every request to the API is checked against `allowed_cidrs`. A request from
-any other address is refused with HTTP 403 before anything else happens. This
-covers the dashboard's requests and the poller's uploads alike, so the poller's
-internet connection has to be on the list too.
+The data can be read only by people you have invited, after they sign in with
+[Amazon Cognito](https://aws.amazon.com/cognito/):
 
-```hcl
-# One home connection
-allowed_cidrs = ["203.0.113.7/32"]
+- **No self-service sign-up.** Accounts exist only for the addresses in `user_emails`.
+- **Two factors, always.** A password and a 6-digit code from an authenticator app. There is no text-message or e-mail fallback for the code.
+- **The password never touches the dashboard.** It is typed into Cognito's own pages. The dashboard gets back a token that works for an hour, and a second one that renews it for 30 days and is replaced every time it is used.
+- **Checked before the code runs.** API Gateway verifies the token on every request for data and turns away anything missing, expired, forged or issued to another app. The function behind it also refuses any read that did not pass that check.
+- **Signing out** revokes the renewing token, so a copy of it stops working. An hour-long token already issued keeps working until its hour is up.
 
-# Home and an office range
-allowed_cidrs = ["203.0.113.7/32", "198.51.100.0/24"]
+### Managing who can sign in
+
+Change `user_emails` in `terraform.tfvars` and run `terraform apply`. Adding
+an address sends an invitation. Removing one deletes the account, and that
+person can no longer sign in; a browser of theirs that is already signed in
+can still read until its current token runs out, which takes up to an hour.
+
+```
+# The invitation expired, or never arrived: send it again
+aws cognito-idp admin-create-user --message-action RESEND \
+  --user-pool-id "$(terraform output -raw user_pool_id)" --username you@example.com
 ```
 
-The check uses the address AWS reports for the connection. Headers such as
-`X-Forwarded-For` are ignored, so they cannot be used to fake it.
-
-Things to know about an allow-list by address:
-
-- **Your address can change.** When your provider gives you a new one, the dashboard shows "not available from this network" and the poller queues its readings. Update `allowed_cidrs`, run `terraform apply`, and the queued readings are delivered. Until you do, whoever was given your old address is still allowed to read.
-- **Everyone behind the address is allowed to read.** That includes guests on your wifi. If your provider uses carrier-grade NAT, it also includes other customers who share the address.
-- **IPv6.** If your connection reaches AWS over IPv6, add your IPv6 prefix, for example `"2001:db8:1234::/48"`.
-- **An empty list is refused.** To let every address read the data on purpose, set `allow_any_address = true`; storing readings still needs the token.
+- **Forgotten password:** "Forgot your password?" on the sign-in page e-mails a reset code. Signing in still takes the authenticator code, so a stolen mailbox is not enough.
+- **Lost authenticator:** remove the address from `user_emails`, apply, add it again and apply. The new invitation sets up a new authenticator.
 
 ### What is protected by what
 
 | Thing | Who can reach it | Protected by |
 |---|---|---|
-| Reading the data (`GET /api/...`) | Allowed addresses | The allow-list |
-| Storing a reading (`POST /api/readings`) | The poller | The allow-list and a 48-character token |
-| The dashboard page | Anyone with the link | Nothing: it contains no data, and fetches it from the API |
+| Reading the data (`GET /api/...`) | People you invited | Sign-in: password and authenticator code |
+| Storing a reading (`POST /api/readings`) | The poller | A 48-character token |
+| The dashboard page | Anyone with the link | Nothing: it contains no data, and shows only a sign-in button |
 | The stored readings | Your AWS account | IAM |
 | Notifications | Anyone who knows the ntfy topic | The topic name, or an ntfy access token |
 | The sensor itself | Anyone within Bluetooth range | Nothing: this generation has no pairing or encryption |
@@ -325,11 +385,13 @@ Things to know about an allow-list by address:
 
 - **The token** lives in the Terraform state, in the Lambda functions' settings and in the poller's `.env`. Keep those private. To replace it, run `terraform apply -replace=random_password.api_token` and give the poller the new value.
 - **Terraform state** is a local file by default, and it holds the token. Do not commit it; `.gitignore` already excludes it.
-- **Cost of unwanted traffic.** The API's URL is reachable by anyone, and a refused request is still a billed Lambda invocation, though a very small one. To put a ceiling on it, set `api_reserved_concurrency = 5` and create an [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) alert. The price of the cap is that a flood of requests can crowd out the poller's uploads until it stops. The readings are queued and arrive later, but one that arrives more than an hour late raises no out-of-range alert.
-- <a id="the-deploy-key"></a>**The deploy key is as powerful as an administrator's.** `deploy-policy.json` limits most actions to resources named `blueconnect*`, but it allows every CloudFront action on every distribution in the account, and it can create IAM roles and Lambda functions, which together are enough to take over the account. A role changed that way would outlive the key. If you can, deploy with short-lived credentials you already use for administration, such as AWS IAM Identity Center. If you create the IAM user, delete its access key as soon as the deploy has finished.
+- **A signed-in browser holds the tokens.** They are kept in the browser's storage for the dashboard's address. The page loads no third-party code, and a content security policy stops it loading any or sending data anywhere but the dashboard and the sign-in. Still, choose **Sign out** on a device that is not yours.
+- **Cost of unwanted traffic.** The dashboard's address is reachable by anyone. A request for data without a valid sign-in is refused by API Gateway and never runs the function. Uploads are limited to `api_rate_limit` requests a second, which also slows any guessing at the token. I have not confirmed whether AWS bills the refused requests, so create an [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) alert as the backstop.
+- <a id="the-deploy-key"></a>**The deploy key is as powerful as an administrator's.** `deploy-policy.json` limits some actions to resources named `blueconnect*`, but it allows every CloudFront, Cognito, API Gateway and certificate action across the account, so it can change other sites hosted there. It can also create IAM roles and Lambda functions, which together are enough to take over the account, and a role changed that way would outlive the key. If you can, deploy with short-lived credentials you already use for administration, such as AWS IAM Identity Center. If you create the IAM user, delete its access key as soon as the deploy has finished.
 - **Third parties.** ntfy.sh carries your notifications, which contain readings. Open-Meteo receives the coordinates you configure, so round them to a suburb, not your house.
-- **Old TLS.** The dashboard's `cloudfront.net` address accepts TLS 1.0 and newer, which CloudFront does not let you raise without a custom domain. The API accepts TLS 1.2 and newer.
+- **Old TLS.** On its `cloudfront.net` address alone, the dashboard accepts TLS 1.0 and newer, which CloudFront does not let you raise. With [a name of your own](#your-own-domain-name-optional) switched on, both addresses require TLS 1.2.
 - **The poller trusts the sensor's address.** A device in Bluetooth range that imitated it could feed in false readings.
+- **Removing everything.** The user pool is protected against deletion, so `terraform destroy` stops at it. [cloud/README.md](cloud/README.md#remove-everything) has the extra step.
 
 Found a security problem? Please open a
 [private security advisory](https://github.com/neilferreira/blueconnect-dashboard/security/advisories/new)
@@ -341,8 +403,10 @@ on GitHub instead of a public issue.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `allowed_cidrs` | required | Addresses that may use the API. |
-| `allow_any_address` | `false` | With an empty `allowed_cidrs`, lets any address read the data. |
+| `user_emails` | none | People who may sign in. Adding an address e-mails an invitation; removing it deletes the account. |
+| `stay_signed_in_days` | 30 | How long a browser stays signed in, counted from the sign-in. |
+| `invite_valid_days` | 7 | How long an invitation's temporary password works. |
+| `dashboard_domain` | empty | A name of your own for the dashboard. |
 | `aws_region` | `ap-southeast-2` | Where the table and functions live. |
 | `aws_profile` | none | AWS CLI profile to deploy with. |
 | `pool_name` | `Pool` | Dashboard title and the start of each notification. |
@@ -354,7 +418,7 @@ on GitHub instead of a public issue.
 | `daily_summary_time` | `06:35` | Local time of the daily summary. |
 | `utc_offset_hours` | 0 | Your time zone as a fixed offset, for example 10 for Sydney. Change it by hand for daylight saving. |
 | `weather_latitude`, `weather_longitude`, `weather_location` | none | Outside-air overlay, and the name shown in its legend. |
-| `api_reserved_concurrency` | none | Ceiling on simultaneous API calls. |
+| `api_rate_limit`, `api_burst_limit` | 5, 10 | Requests a second, and at once, that each API route accepts. |
 | `log_retention_days` | 30 | How long the functions' logs are kept. |
 
 **Poller** (`.env`)
@@ -393,14 +457,12 @@ antenna is at the waterline, and it moves around the pool.
 Not built. Contributions welcome.
 
 - Support for the 2026 Zodiac `BC3` sensors, which broadcast their readings and need no connection.
-- A sign-in for the dashboard, so it works from any network without an address list.
-- Keep the allow-list current automatically when a home IP address changes.
 - A notification for a low sensor battery, and for water temperature thresholds.
 - Record the Bluetooth signal strength with each reading, to diagnose range problems from the dashboard.
 - MQTT or Home Assistant output from the poller.
 - CSV export, and thinning of old readings for year-long charts.
 - More overlays from Open-Meteo: rain, UV index, sunshine hours.
-- A custom domain for the dashboard.
+- Passkeys in place of the password and authenticator code.
 - Replace `gatttool`, which BlueZ has deprecated, with BlueZ's D-Bus interface.
 
 ## Develop
@@ -412,8 +474,8 @@ uv run --with pytest --with boto3 --with "moto[dynamodb]" pytest cloud/tests
 uv run --with boto3 --with "moto[dynamodb]" cloud/dev_server.py --demo
 ```
 
-The dev server runs the same Lambda code against an in-memory table. More on
-the cloud side in [cloud/README.md](cloud/README.md), and on the sensor in
+The dev server runs the same Lambda code against an in-memory table, with no
+sign-in. More on the cloud side in [cloud/README.md](cloud/README.md), and on the sensor in
 [docs/protocol.md](docs/protocol.md).
 
 ## Credits

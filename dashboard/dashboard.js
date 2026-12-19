@@ -3,6 +3,7 @@
 const SVG = "http://www.w3.org/2000/svg";
 const REFRESH_MS = 60000;
 const API = String(window.BLUECONNECT_API_BASE || "").replace(/\/+$/, "");
+const auth = window.blueconnectAuth;
 
 // decimals: how a value is shown everywhere (tile, chart label, tooltip, table).
 const METRICS = {
@@ -474,13 +475,24 @@ function renderTable() {
 
 /* ---------- loading ---------- */
 
-async function getJson(path) {
-  const response = await fetch(API + path, { cache: "no-store" });
-  if (!response.ok) {
-    const error = new Error("HTTP " + response.status);
-    error.status = response.status;
-    throw error;
+function httpError(status) {
+  const error = new Error("HTTP " + status);
+  error.status = status;
+  return error;
+}
+
+// With sign-in on, every request carries the access token. If the API refuses it, the token is
+// renewed once and the request repeated; a second refusal means the person must sign in again.
+async function getJson(path, renewed) {
+  const headers = {};
+  if (auth.enabled) {
+    const token = await auth.token(renewed);
+    if (!token) throw httpError(401);
+    headers.Authorization = "Bearer " + token;
   }
+  const response = await fetch(API + path, { cache: "no-store", headers });
+  if (response.status === 401 && auth.enabled && !renewed) return getJson(path, true);
+  if (!response.ok) throw httpError(response.status);
   return response.json();
 }
 
@@ -506,11 +518,8 @@ async function load(showLoading) {
     renderCharts();
     renderTable();
   } catch (error) {
-    if (error.status === 403) {
-      $("#updated").textContent = "Not available from this network";
-      setStatus($("#overall"));
-      showNotice("The pool data can only be read from an approved network address, such as the home wifi. " +
-        "This connection is coming from somewhere else.");
+    if (error.status === 401) {
+      showSignedOut();
     } else {
       $("#updated").textContent = "Could not reach the server. Retrying.";
     }
@@ -550,8 +559,49 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { if (state.summary) renderCharts(); }, 120);
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
+
+/* ---------- sign-in ---------- */
+
+let signedIn = false;
+
+function showSignedOut(problem) {
+  signedIn = false;
+  document.body.classList.add("signed-out");
+  $("#signin").hidden = false;
+  $("#signout").hidden = true;
+  $("#updated").textContent = "Signed out";
+  setStatus($("#overall"));
+  showNotice(problem || null);
+}
+
+function showSignedIn() {
+  signedIn = true;
+  document.body.classList.remove("signed-out");
+  $("#signin").hidden = true;
+  $("#signout").hidden = !auth.enabled;
+}
+
+$("#signin-button").addEventListener("click", (event) => {
+  event.currentTarget.disabled = true;
+  auth.signIn();
+});
+$("#signout").addEventListener("click", (event) => {
+  event.currentTarget.disabled = true;
+  auth.signOut();
+});
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden && signedIn) load(false); });
+// A page restored from the back/forward cache keeps its old state; bring the buttons back to life.
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  $("#signin-button").disabled = false;
+  $("#signout").disabled = false;
+});
 
 selectRange([6, 24, 168, 720].includes(state.hours) ? state.hours : 6);
-load(true);
-setInterval(() => load(false), REFRESH_MS);
+auth.start().then((result) => {
+  if (!result.signedIn) return showSignedOut(result.problem);
+  showSignedIn();
+  load(true);
+});
+setInterval(() => { if (signedIn) load(false); }, REFRESH_MS);

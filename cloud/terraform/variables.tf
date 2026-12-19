@@ -16,20 +16,38 @@ variable "name" {
   default     = "blueconnect"
 }
 
-variable "allowed_cidrs" {
-  description = "Addresses allowed to call the API, for example [\"203.0.113.7/32\"] for one home IP. Both the dashboard's requests and the poller's uploads are checked. An empty list is refused unless allow_any_address is true."
+variable "user_emails" {
+  description = "People who may sign in and see the data, by e-mail address. Adding an address creates an account and e-mails that person an invitation with a temporary password; removing it deletes the account. Nobody can sign themselves up."
   type        = list(string)
+  default     = []
 
   validation {
-    condition     = alltrue([for cidr in var.allowed_cidrs : can(cidrhost(cidr, 0))])
-    error_message = "Each entry must be a CIDR block such as 203.0.113.7/32."
+    condition     = alltrue([for email in var.user_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email))])
+    error_message = "Each entry must be an e-mail address."
   }
 }
 
-variable "allow_any_address" {
-  description = "Set to true, with an empty allowed_cidrs, to let any address read the data. Storing readings still needs the token."
-  type        = bool
-  default     = false
+variable "invite_valid_days" {
+  description = "How long the temporary password in an invitation works."
+  type        = number
+  default     = 7
+}
+
+variable "stay_signed_in_days" {
+  description = "How long a browser stays signed in before it asks for the password and authenticator code again. Counted from the sign-in: using the dashboard does not extend it."
+  type        = number
+  default     = 30
+}
+
+variable "dashboard_domain" {
+  description = "A name of your own for the dashboard, for example pool.example.com. Leave empty to use the cloudfront.net address. Setting it takes two applies: the first prints the DNS records to create (terraform output dns_records), and one run after they are in place switches the name on."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.dashboard_domain == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.dashboard_domain))
+    error_message = "Use a bare host name in lower case, such as pool.example.com."
+  }
 }
 
 variable "pool_name" {
@@ -129,16 +147,16 @@ variable "weather_location" {
   default     = ""
 }
 
-variable "extra_cors_origins" {
-  description = "Other origins allowed to call the API from a browser, for example http://localhost:8010 while developing."
-  type        = list(string)
-  default     = []
+variable "api_rate_limit" {
+  description = "Requests per second that each of the API's two routes (reading, and storing a reading) accepts before answering 429. The API's address is reachable by anyone, so this is the ceiling on what a flood of unwanted requests can cost."
+  type        = number
+  default     = 5
 }
 
-variable "api_reserved_concurrency" {
-  description = "Cap on how many copies of the API function may run at once, for example 5. The function URL is reachable by anyone, and each refused request is still a (very small) billed invocation, so a cap puts a ceiling on what a flood of requests can cost. The price is that a flood can then crowd out the poller's uploads until it stops. Null leaves it uncapped. AWS only allows a cap when the account's concurrency limit leaves at least 100 unreserved, which a brand-new account may not have."
+variable "api_burst_limit" {
+  description = "How many requests each route accepts at once. One dashboard load is three."
   type        = number
-  default     = null
+  default     = 10
 }
 
 variable "log_retention_days" {
