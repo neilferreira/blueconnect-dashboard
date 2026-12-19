@@ -155,6 +155,8 @@ def main():
     os.environ.setdefault("TABLE_NAME", "blueconnect-local")
     os.environ.setdefault("API_TOKEN", "local")
     os.environ["COGNITO_CLIENT_ID"] = CLIENT_ID
+    if args.demo:
+        os.environ.setdefault("POOL_VOLUME_LITRES", "45000")  # so the demo shows the dosage guides
 
     import boto3
     from moto import mock_aws

@@ -26,6 +26,13 @@ weather_location  = "Sydney"
 # and subscribe to it in the ntfy app. Anyone who knows the name can read and post.
 # ntfy_url = "https://ntfy.sh/<your-topic>"
 
+# Dosage guides (optional). With the pool's volume set, the pH and ORP tiles get a
+# "Calculate dosage" button: acid to bring the pH down to ph_target, and liquid chlorine per ppm.
+# pool_volume_litres   = 45000
+# ph_target            = 7.4
+# chlorine_percent     = 12.5 # 125 g/L of available chlorine on the label
+# acid_ml_per_tenth_ph = 150  # only if you know your own pool's figure; otherwise it is estimated
+
 # Healthy bands (these are the defaults).
 # pool_name = "Pool"
 # ph_min    = 7.2

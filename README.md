@@ -41,6 +41,7 @@ community reverse engineering. Do not rely on it for water-safety decisions.
 - Phone first, light and dark, works as a home-screen app.
 - Latest values with an in-range or out-of-range status, and charts for 6 hours, 24 hours, 7 days and 30 days with the healthy band drawn in.
 - Optional outside-air temperature on the water temperature chart, from Open-Meteo.
+- Optional dosage guides: a "Calculate dosage" button on the pH and ORP tiles gives the acid that brings the pH down to your target, and the liquid chlorine that adds each 1 to 10 ppm.
 - Table view, tooltips, and keyboard and screen-reader access.
 
 **Push notifications** (optional, through [ntfy](https://ntfy.sh))
@@ -341,6 +342,45 @@ visit to your DNS provider in between.
 address keeps working, so a poller already using it needs no change. Sign-ins
 are kept per address, so you sign in once more on the new one.
 
+### 7. Dosage guides (optional)
+
+Tell the dashboard how much water the pool holds, and the pH and ORP tiles get
+a **Calculate dosage** button:
+
+```hcl
+pool_volume_litres = 45000
+ph_target          = 7.4   # the acid guide brings the pH down to this
+chlorine_percent   = 12.5  # as on the label: 125 g/L of available chlorine
+```
+
+- **pH** gives the hydrochloric acid that takes the latest reading down to
+  `ph_target`. It is a rule of thumb: about 33 ml for each 0.1 of pH in every
+  10,000 L. That suits pool acid of about 32% and a total alkalinity near
+  100 ppm. If experience has taught you your own pool's
+  figure, set `acid_ml_per_tenth_ph`.
+- **ORP** gives a table: the liquid chlorine that raises free chlorine by 1 to
+  10 ppm. This one is arithmetic: 1 ppm is 1 g of chlorine in every 1,000 L.
+
+The button is filled in when its dose is what the water needs: acid for a pH
+above the band, chlorine for an ORP below it.
+
+<p>
+  <img src="docs/dosage-acid.png" width="300" alt="The acid dose sheet: add about 150 ml of hydrochloric acid to bring pH 7.5 down to 7.4, with the pool volume, the rule of thumb and the time of the reading">
+  <img src="docs/dosage-chlorine.png" width="300" alt="The chlorine guide sheet in dark mode: a table of the liquid chlorine that raises free chlorine by 1 to 10 ppm in a 45,000 litre pool">
+</p>
+
+Treat both as a starting point, not a measurement:
+
+- The sensor does not measure total alkalinity, and that is what decides how
+  far acid moves the pH. The real relationship is also not a straight line:
+  the rule over-estimates when the pH is well above the target, and
+  under-estimates close to it. Add a large dose in two lots and let the next
+  readings show the effect.
+- ORP is not a chlorine level. It also moves with pH, stabiliser and
+  temperature, so the dashboard cannot say which row of the table you need.
+  A free-chlorine test kit can.
+- Liquid chlorine loses strength as it ages.
+
 ## Who can see your data
 
 ### Signing in
@@ -412,6 +452,10 @@ on GitHub instead of a public issue.
 | `pool_name` | `Pool` | Dashboard title and the start of each notification. |
 | `ph_min`, `ph_max` | 7.2, 7.8 | Healthy pH band. |
 | `orp_min`, `orp_max` | 550, 800 | Healthy ORP band, in millivolts. |
+| `pool_volume_litres` | none | The pool's volume. Setting it switches the dosage guides on. |
+| `ph_target` | 7.4 | The pH the acid guide aims for. |
+| `acid_ml_per_tenth_ph` | from the volume | Acid that lowers your pool's pH by 0.1, if you know it. |
+| `chlorine_percent` | 12.5 | Liquid chlorine strength: grams of available chlorine per litre, divided by 10. |
 | `ntfy_url`, `ntfy_token` | empty | Push notifications. |
 | `alert_repeat_hours` | 6 | Reminder interval while out of range. |
 | `stale_alert_hours` | 3 | Silence before the "no readings" notification. |

@@ -30,6 +30,10 @@ class Settings:
     longitude: float | None
     location_name: str | None
     utc_offset_hours: float
+    pool_volume_litres: float | None    # setting it switches the dosage guides on
+    ph_target: float                    # the acid guide brings the pH down to this
+    acid_ml_per_tenth_ph: float | None  # acid that lowers this pool's pH by 0.1; None: estimated from the volume
+    chlorine_percent: float             # liquid chlorine strength, weight in volume: 12.5 is 125 g/L
 
     @property
     def bands(self) -> dict:
@@ -63,4 +67,8 @@ def load() -> Settings:
         longitude=_float("WEATHER_LONGITUDE", None),
         location_name=os.environ.get("WEATHER_LOCATION") or None,
         utc_offset_hours=_float("UTC_OFFSET_HOURS", 0),
+        pool_volume_litres=_float("POOL_VOLUME_LITRES", None),
+        ph_target=_float("PH_TARGET", 7.4),
+        acid_ml_per_tenth_ph=_float("ACID_ML_PER_TENTH_PH", None),
+        chlorine_percent=_float("CHLORINE_PERCENT", 12.5),
     )

@@ -77,6 +77,50 @@ variable "orp_max" {
   default = 800
 }
 
+variable "pool_volume_litres" {
+  description = "How much water the pool holds, in litres. Setting it puts a \"Calculate dosage\" button on the pH and ORP tiles. Leave unset for no dosage guides."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.pool_volume_litres == null || try(var.pool_volume_litres > 0, false)
+    error_message = "pool_volume_litres must be more than 0."
+  }
+}
+
+variable "ph_target" {
+  description = "The pH the acid guide brings the water down to."
+  type        = number
+  default     = 7.4
+
+  validation {
+    condition     = var.ph_target >= 6.8 && var.ph_target <= 8.2
+    error_message = "ph_target must be between 6.8 and 8.2."
+  }
+}
+
+variable "acid_ml_per_tenth_ph" {
+  description = "Millilitres of hydrochloric acid that lower this pool's pH by 0.1, if you know it from experience. Unset, it is estimated from the volume: about 33 ml for every 10,000 L, which suits acid of about 32% and a total alkalinity near 100 ppm."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.acid_ml_per_tenth_ph == null || try(var.acid_ml_per_tenth_ph > 0, false)
+    error_message = "acid_ml_per_tenth_ph must be more than 0."
+  }
+}
+
+variable "chlorine_percent" {
+  description = "Strength of your liquid chlorine as weight in volume: grams of available chlorine per litre, divided by 10. A label that says 125 g/L is 12.5."
+  type        = number
+  default     = 12.5
+
+  validation {
+    condition     = var.chlorine_percent > 0 && var.chlorine_percent <= 20
+    error_message = "chlorine_percent must be more than 0 and at most 20."
+  }
+}
+
 variable "ntfy_url" {
   description = "ntfy topic URL for push notifications: https://ntfy.sh/ followed by a topic name you make up. Use a long random name, because anyone who knows it can read and post. Empty turns notifications off."
   type        = string

@@ -29,7 +29,7 @@ EventBridge --> jobs Lambda --> ntfy   (missing readings, daily summary)
 |---|---|---|
 | `POST /api/readings` | The API token | Stores one reading. 201 when stored, 200 when it was already there. |
 | `GET /api/readings?hours=24` | A signed-in user | Readings for that period, oldest first. |
-| `GET /api/summary` | A signed-in user | The latest reading, the healthy bands and whether each value is inside them. |
+| `GET /api/summary` | A signed-in user | The latest reading, the healthy bands, whether each value is inside them, and the dosage guides if a pool volume is set. |
 | `GET /api/weather?hours=24` | A signed-in user | Outside-air temperature from Open-Meteo. |
 
 Both kinds of proof travel in the `Authorization: Bearer ...` header.

@@ -229,6 +229,54 @@ def test_rounding_matches_the_dashboard():
     assert alerts.band_state("orp_mv", 549.25, band) == "low"   # shown as 549
 
 
+def test_dosage_amounts():
+    from blueconnect_cloud import dosing
+    assert dosing.acid_ml(7.7, 7.2, 100) == 500
+    assert dosing.acid_ml(7.3, 7.2, 100) == 100
+    assert dosing.acid_ml(7.74, 7.2, 100) == 500   # judged as displayed: 7.74 shows as 7.7
+    assert dosing.acid_ml(7.75, 7.2, 100) == 600   # and 7.75 shows as 7.8
+    assert dosing.acid_ml(7.2, 7.2, 100) == 0
+    assert dosing.acid_ml(7.0, 7.2, 100) == 0      # acid cannot raise it
+    assert dosing.acid_ml(7.5, 7.4, 133.33) == 130  # to the nearest 10 ml
+    # 1 ppm is 1 g per 1,000 L, and 12% liquid chlorine holds 120 g a litre
+    assert dosing.chlorine_ml(1, 60000, 12) == 500
+    assert dosing.chlorine_ml(4, 60000, 12) == 2000
+    assert dosing.chlorine_ml(10, 60000, 12) == 5000
+    assert dosing.chlorine_ml(2.5, 50000, 12.5) == 1000
+
+
+def test_dosage_guide_in_the_summary(settings, store, sent, monkeypatch):
+    call(settings, store, "POST", "/api/readings", body=reading(0, ph=7.68))
+    assert call(settings, store, "GET", "/api/summary")[1]["dosing"] is None  # off until a volume is set
+
+    monkeypatch.setenv("POOL_VOLUME_LITRES", "60000")
+    monkeypatch.setenv("PH_TARGET", "7.2")
+    monkeypatch.setenv("ACID_ML_PER_TENTH_PH", "100")
+    monkeypatch.setenv("CHLORINE_PERCENT", "12")
+    guide = call(config.load(), store, "GET", "/api/summary")[1]["dosing"]
+    assert guide["pool_litres"] == 60000
+    assert guide["acid"] == {"target_ph": 7.2, "ml_per_tenth_ph": 100, "from_ph": 7.7, "ml": 500}
+    assert guide["chlorine"]["percent"] == 12
+    assert [step["ppm"] for step in guide["chlorine"]["steps"]] == list(range(1, 11))
+    assert [step["ml"] for step in guide["chlorine"]["steps"]] == [500 * ppm for ppm in range(1, 11)]
+    json.dumps(guide)
+
+    # with only a volume, the acid rule is scaled from it and the other settings take their defaults
+    for name in ("PH_TARGET", "ACID_ML_PER_TENTH_PH", "CHLORINE_PERCENT"):
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("POOL_VOLUME_LITRES", "45000")
+    guide = call(config.load(), store, "GET", "/api/summary")[1]["dosing"]
+    assert guide["acid"] == {"target_ph": 7.4, "ml_per_tenth_ph": 150, "from_ph": 7.7, "ml": 450}
+    assert guide["chlorine"]["steps"][0] == {"ppm": 1, "ml": 360}  # 45 g from a 125 g/L product
+
+
+def test_dosage_guide_before_any_reading(settings, store, sent, monkeypatch):
+    monkeypatch.setenv("POOL_VOLUME_LITRES", "60000")
+    guide = call(config.load(), store, "GET", "/api/summary")[1]["dosing"]
+    assert guide["acid"]["from_ph"] is None and guide["acid"]["ml"] is None
+    assert len(guide["chlorine"]["steps"]) == 10
+
+
 def test_band_alerts(settings, store, sent):
     def post(minutes_ago, now, **values):
         api.route(event("POST", "/api/readings", body=reading(minutes_ago, **values)), settings, store, now)

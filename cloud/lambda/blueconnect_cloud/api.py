@@ -19,7 +19,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, config, notify, weather
+from . import alerts, config, dosing, notify, weather
 from .store import Store
 
 log = logging.getLogger("blueconnect.api")
@@ -188,6 +188,7 @@ def summary(settings, store: Store, now: datetime, device: str | None) -> dict:
         "bands": settings.bands,
         "status": status,
         "alerts_configured": bool(settings.ntfy_url),
+        "dosing": dosing.guide(settings, latest),
         "weather_location": settings.location_name if settings.latitude is not None else None,
     }
 

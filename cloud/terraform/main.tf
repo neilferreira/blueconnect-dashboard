@@ -51,22 +51,26 @@ locals {
   ])
 
   lambda_environment = {
-    TABLE_NAME         = aws_dynamodb_table.readings.name
-    API_TOKEN          = random_password.api_token.result
-    COGNITO_CLIENT_ID  = aws_cognito_user_pool_client.dashboard.id
-    POOL_NAME          = var.pool_name
-    PH_MIN             = tostring(var.ph_min)
-    PH_MAX             = tostring(var.ph_max)
-    ORP_MIN            = tostring(var.orp_min)
-    ORP_MAX            = tostring(var.orp_max)
-    ALERT_REPEAT_HOURS = tostring(var.alert_repeat_hours)
-    STALE_ALERT_HOURS  = tostring(var.stale_alert_hours)
-    NTFY_URL           = var.ntfy_url
-    NTFY_TOKEN         = var.ntfy_token
-    WEATHER_LATITUDE   = var.weather_latitude == null ? "" : tostring(var.weather_latitude)
-    WEATHER_LONGITUDE  = var.weather_longitude == null ? "" : tostring(var.weather_longitude)
-    WEATHER_LOCATION   = var.weather_location
-    UTC_OFFSET_HOURS   = tostring(var.utc_offset_hours)
+    TABLE_NAME           = aws_dynamodb_table.readings.name
+    API_TOKEN            = random_password.api_token.result
+    COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.dashboard.id
+    POOL_NAME            = var.pool_name
+    PH_MIN               = tostring(var.ph_min)
+    PH_MAX               = tostring(var.ph_max)
+    ORP_MIN              = tostring(var.orp_min)
+    ORP_MAX              = tostring(var.orp_max)
+    ALERT_REPEAT_HOURS   = tostring(var.alert_repeat_hours)
+    STALE_ALERT_HOURS    = tostring(var.stale_alert_hours)
+    NTFY_URL             = var.ntfy_url
+    NTFY_TOKEN           = var.ntfy_token
+    WEATHER_LATITUDE     = var.weather_latitude == null ? "" : tostring(var.weather_latitude)
+    WEATHER_LONGITUDE    = var.weather_longitude == null ? "" : tostring(var.weather_longitude)
+    WEATHER_LOCATION     = var.weather_location
+    UTC_OFFSET_HOURS     = tostring(var.utc_offset_hours)
+    POOL_VOLUME_LITRES   = var.pool_volume_litres == null ? "" : tostring(var.pool_volume_litres)
+    PH_TARGET            = tostring(var.ph_target)
+    ACID_ML_PER_TENTH_PH = var.acid_ml_per_tenth_ph == null ? "" : tostring(var.acid_ml_per_tenth_ph)
+    CHLORINE_PERCENT     = tostring(var.chlorine_percent)
   }
 
   dashboard_files = {

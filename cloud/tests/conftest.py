@@ -44,7 +44,8 @@ def store(monkeypatch):
 @pytest.fixture
 def settings(monkeypatch):
     for name in list(os.environ):
-        if name in ("API_TOKEN", "COGNITO_CLIENT_ID", "NTFY_URL", "NTFY_TOKEN", "POOL_NAME"):
+        if name in ("API_TOKEN", "COGNITO_CLIENT_ID", "NTFY_URL", "NTFY_TOKEN", "POOL_NAME", "POOL_VOLUME_LITRES",
+                    "PH_TARGET", "ACID_ML_PER_TENTH_PH", "CHLORINE_PERCENT"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("TABLE_NAME", TABLE)
     monkeypatch.setenv("API_TOKEN", "secret-token")
