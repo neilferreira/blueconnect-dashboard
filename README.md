@@ -24,7 +24,7 @@ community reverse engineering. Do not rely on it for water-safety decisions.
 - Asks the sensor for a fresh reading every 30 minutes, on the hour and half hour.
 - Python standard library only, Python 3.7 or newer, so it runs on an old Raspberry Pi as it is.
 - Keeps each reading on disk until the API has accepted it. An internet outage delays readings; it does not lose them. A reading the API rejects as invalid is set aside in `spool/rejected/` and not sent again.
-- Retries a failed reading every 5 minutes, because a floating sensor drifts in and out of range.
+- Keeps trying when a reading fails: five attempts, then another round every 2 minutes until one works, because a floating sensor drifts in and out of range.
 - Raises Linux's Bluetooth link timeout to the 10 seconds the sensor asks for, which matters at the edge of range.
 - `scan` finds your sensor's address, `read` takes one reading, `run --simulate` invents readings.
 - Runs under systemd or Docker.

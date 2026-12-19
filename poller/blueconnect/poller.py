@@ -17,10 +17,12 @@ from . import __version__, gatt, protocol
 
 log = logging.getLogger("blueconnect")
 
-# When a reading fails, try again every few minutes until the next scheduled one. A floating
-# sensor drifts in and out of range, so a later try often works where the first did not.
-RETRY_AFTER_FAILED_SLOT = 300  # seconds
-MAX_SLOT_RETRIES = 4
+# A reading is a round of several attempts, a few seconds apart. At the edge of Bluetooth range
+# most failures are connections that never form; they fail fast and cost the sensor nothing, so
+# trying again is cheap. When a whole round fails, another starts a couple of minutes later, and
+# so on until one works: a floating sensor drifts in and out of range.
+ATTEMPTS_PER_ROUND = 5
+RETRY_AFTER_FAILED_ROUND = 120  # seconds
 SUPERVISION_TIMEOUT_MS = 10000  # what the sensor asks for; the kernel default is 420
 FLUSH_INTERVAL = 60  # seconds between delivery attempts while readings are waiting
 
@@ -162,9 +164,13 @@ def flush(spool, api_urls, token=None):
 
 
 def next_slot(now, interval):
-    """The next wall-clock multiple of `interval`, at least a third of an interval away."""
+    """The next wall-clock multiple of `interval`, at least a sixth of an interval away.
+
+    A reading that arrived late, after retries, is still followed by the next scheduled one,
+    unless that is only minutes away.
+    """
     slot = (int(now // interval) + 1) * interval
-    if slot - now < interval / 3.0:
+    if slot - now < interval / 6.0:
         slot += interval
     return slot
 
@@ -179,7 +185,7 @@ def measure_with_retries(address, handles, attempts, timeout):
             error = exc
             log.warning("measurement attempt %d of %d failed: %s", attempt, attempts, exc)
             if attempt < attempts:
-                time.sleep(8 * attempt + random.uniform(0, 4))
+                time.sleep(5 + random.uniform(0, 3))
     raise error
 
 
@@ -194,14 +200,13 @@ class _Stop(object):
 
 
 def run(address, api_urls, token=None, interval=1800, spool_dir="spool", name=None,
-        attempts=3, timeout=45.0, simulate=False):
+        attempts=ATTEMPTS_PER_ROUND, timeout=45.0, simulate=False):
     """Poll forever: one reading immediately, then one on every interval boundary."""
     stop = _Stop()
     spool = Spool(spool_dir)
     simulator = Simulator() if simulate else None
     device_id = Simulator.DEVICE_ID if simulate else address
     handles = None
-    slot_retries = 0
     next_due = time.time()
 
     log.info("polling %s every %d s, delivering to %s, spool %s",
@@ -234,20 +239,11 @@ def run(address, api_urls, token=None, interval=1800, spool_dir="spool", name=No
                 log.info("reading: %.2f C, pH %.2f, ORP %.1f mV, battery %d mV (answered in %.1f s)",
                          reading["temperature_c"], reading["ph"], reading["orp_mv"],
                          reading["battery_mv"], seconds)
-                slot_retries = 0
                 next_due = next_slot(time.time(), interval)
             except (gatt.GattError, protocol.FrameError) as error:
-                upcoming = next_slot(time.time(), interval)
-                if slot_retries < MAX_SLOT_RETRIES:
-                    slot_retries += 1
-                    next_due = min(time.time() + RETRY_AFTER_FAILED_SLOT, upcoming)
-                    log.error("no reading (%s); trying again at %s", error,
-                              time.strftime("%H:%M:%S", time.localtime(next_due)))
-                else:
-                    slot_retries = 0
-                    next_due = upcoming
-                    log.error("no reading (%s); giving up until %s", error,
-                              time.strftime("%H:%M:%S", time.localtime(next_due)))
+                next_due = time.time() + RETRY_AFTER_FAILED_ROUND
+                log.error("no reading (%s); trying again at %s", error,
+                          time.strftime("%H:%M:%S", time.localtime(next_due)))
 
         waiting = bool(spool.pending())
         if waiting:
